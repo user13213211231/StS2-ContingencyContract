@@ -1,2 +1,18 @@
-# Auto detect text files and perform LF normalization
+# 自動偵測文字檔並統一正規化換行符號
 * text=auto
+
+# 程式碼與設定檔明確使用文字模式
+*.cs text diff=csharp
+*.csproj text
+*.json text
+*.md text
+*.html text
+*.gitignore text
+*.gitattributes text
+
+# 圖片素材以二進位方式儲存
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary

@@ -1,0 +1,1687 @@
+using System.Reflection;
+using Godot;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Commands.Builders;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Powers;
+using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+using MegaCrit.Sts2.Core.Localization;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Powers;
+using MegaCrit.Sts2.Core.MonsterMoves.Intents;
+using MegaCrit.Sts2.Core.Nodes.Combat;
+using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.ValueProps;
+using STS2RitsuLib.Localization;
+using STS2RitsuLib.Scaffolding.Content;
+using STS2RitsuLib.Scaffolding.Content.Patches;
+using STS2RitsuLib.Utils;
+
+namespace ActDifficultyScaler;
+
+/// <summary>
+/// 載入並快取本模組 assets/ 資料夾的 PNG 貼圖，無須每次透過 Godot 打包 .pck。
+/// </summary>
+internal static class TacticalAssetLoader
+{
+    private static readonly Dictionary<string, Texture2D?> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static bool _powerProvidersRegistered;
+
+    public static string ModDirectory =>
+        Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? AppContext.BaseDirectory;
+
+    public static string AssetsDirectory => Path.Combine(ModDirectory, "assets");
+    public static string LocalizationDirectory => Path.Combine(ModDirectory, "localization");
+
+    public static Texture2D? LoadTexture(string fileName)
+    {
+        if (Cache.TryGetValue(fileName, out Texture2D? cached))
+        {
+            return cached;
+        }
+
+        try
+        {
+            string fullPath = Path.Combine(AssetsDirectory, fileName);
+            if (!File.Exists(fullPath))
+            {
+                Entry.Logger.Warn($"[{Entry.ModId}] Asset not found: {fullPath}");
+                Cache[fileName] = null;
+                return null;
+            }
+
+            Image img = new Image();
+            Error err = img.Load(fullPath);
+            if (err != Error.Ok)
+            {
+                Entry.Logger.Warn($"[{Entry.ModId}] Failed to load image {fileName}: {err}");
+                Cache[fileName] = null;
+                return null;
+            }
+
+            ImageTexture tex = ImageTexture.CreateFromImage(img);
+            Cache[fileName] = tex;
+            return tex;
+        }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] Exception loading image {fileName}: {ex.Message}");
+            Cache[fileName] = null;
+            return null;
+        }
+    }
+
+    public static void RegisterPowerAssetsAndLocalization()
+    {
+        try
+        {
+            var i18n = new I18N(
+                instanceName: Entry.ModId,
+                fsFolders: [LocalizationDirectory],
+                resourceFolders: null,
+                pckFolders: null,
+                resourceAssembly: null,
+                fallbackLanguage: "zht");
+
+            I18NLocTableBridge.TryRegister(Entry.ModId, i18n, replaceExisting: true);
+        }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] Localization bridge registration failed: {ex.Message}");
+        }
+
+        if (_powerProvidersRegistered)
+        {
+            return;
+        }
+
+        _powerProvidersRegistered = true;
+
+        Texture2D? ResolvePowerIcon(PowerModel power) => power switch
+        {
+            MultiHitOverloadPower => LoadTexture("power_multi_hit.png"),
+            TempoShacklePower => LoadTexture("power_card_cap.png"),
+            BloodthirstPower => LoadTexture("power_bloodthirst.png"),
+            HuntedTargetPower => LoadTexture("power_hunted.png"),
+            FateChainPower => LoadTexture("power_fate_chain.png"),
+            FireAndSteelPower => LoadTexture("power_fire_steel.png"),
+            FirstTurnGuardPower => LoadTexture("power_iron_guard.png"),
+            MilitaryTrainingPower => LoadTexture("power_military_training.png"),
+            FaustSnipePower => LoadTexture("power_faust_snipe.png"),
+            KnightTrainingPower => LoadTexture("power_knight_training.png"),
+            ZizaiShieldPower => LoadTexture("power_zizai_shield.png"),
+            FormationSynergyPower => LoadTexture("power_formation.png"),
+            FrontlineAdvancePower => LoadTexture("power_frontline.png"),
+            NervousImpairmentPower => LoadTexture("power_nervous.png"),
+            DeflectionFieldPower => LoadTexture("power_deflection.png"),
+            HeraldLeaderPower => LoadTexture("power_herald.png"),
+            RhineEngineerPower => LoadTexture("power_engineer.png"),
+            RapidHealingPower => LoadTexture("power_rapid_heal.png"),
+            PiercingBoltsPower => LoadTexture("power_piercing.png"),
+            _ => null
+        };
+
+        ExternalAssetOverrideRegistry.RegisterPowerIconTextureProvider(Entry.ModId, ResolvePowerIcon);
+        ExternalAssetOverrideRegistry.RegisterPowerBigIconTextureProvider(Entry.ModId, ResolvePowerIcon);
+    }
+}
+
+/// <summary>
+/// 自訂狀態 1：連擊過載（敵我皆可套用）
+/// 凡是具有多段攻擊（原始段數 >= 2）的技能或卡牌，段數額外 +層數。
+/// </summary>
+public sealed class MultiHitOverloadPower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "MULTI_HIT_OVERLOAD.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "MULTI_HIT_OVERLOAD.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    public override int ModifyAttackHitCount(AttackCommand attack, int hitCount)
+    {
+        if (attack.Attacker == Owner && hitCount > 1 && Amount > 0)
+        {
+            return hitCount + Amount;
+        }
+
+        return hitCount;
+    }
+}
+
+/// <summary>
+/// 自訂狀態 2：交戰區限制（套用於我方玩家血條下方）
+/// 層數顯示本回合剩餘可打出牌數，每回合開始自動重置為上限值。
+/// </summary>
+public sealed class TempoShacklePower : ModPowerTemplate
+{
+    public const int DefaultTurnCardLimit = 6;
+    private int _turnLimit = DefaultTurnCardLimit;
+
+    public override PowerType Type => PowerType.Debuff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+    public override bool AllowNegative => false;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "TEMPO_SHACKLE.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "TEMPO_SHACKLE.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    public override Task AfterApplied(Creature? applier, CardModel? cardSource)
+    {
+        if (Amount > 0)
+        {
+            _turnLimit = Amount;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public override bool ShouldPlay(CardModel card, AutoPlayType autoPlayType)
+    {
+        if (Owner?.Player == null || card.Owner != Owner.Player)
+        {
+            return true;
+        }
+
+        return Amount > 0;
+    }
+
+    public override Task BeforeCardPlayed(CardPlay cardPlay)
+    {
+        if (Owner?.Player != null && cardPlay?.Card?.Owner == Owner.Player && Amount > 0)
+        {
+            SetAmount(Math.Max(0, Amount - 1), silent: true);
+            InvokeDisplayAmountChanged();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public override Task AfterSideTurnStart(
+        CombatSide side,
+        IReadOnlyList<Creature> participants,
+        ICombatState combatState)
+    {
+        if (side == CombatSide.Player && _turnLimit > 0)
+        {
+            SetAmount(_turnLimit, silent: true);
+            InvokeDisplayAmountChanged();
+        }
+
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// 自訂狀態 3：嗜血反撲（Amount = 吸血百分比，例如 50 代表 50%、100 代表 100%）
+/// 每次造成未被格擋的傷害時，回復對應比例的生命（至少 1 點）。
+/// </summary>
+public sealed class BloodthirstPower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "BLOODTHIRST_PROTOCOL.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "BLOODTHIRST_PROTOCOL.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    public override async Task AfterDamageGiven(
+        PlayerChoiceContext choiceContext,
+        Creature? dealer,
+        DamageResult result,
+        ValueProp props,
+        Creature target,
+        CardModel? cardSource)
+    {
+        if (dealer != Owner || Owner == null || !Owner.IsAlive || Amount <= 0 || result.UnblockedDamage <= 0)
+        {
+            return;
+        }
+
+        decimal healAmount = Math.Max(1m, DifficultyMath.RoundAwayFromZero(result.UnblockedDamage * Amount / 100m));
+        await CreatureCmd.Heal(Owner, healAmount);
+    }
+}
+
+/// <summary>
+/// 自訂狀態 4（多人專屬）：獵殺標記
+/// 標記本回合敵方全體集火的目標玩家；其餘隊友獲得護甲時自動轉移給此目標。
+/// </summary>
+public sealed class HuntedTargetPower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Debuff;
+    public override PowerStackType StackType => PowerStackType.Single;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "HUNTED_TARGET.title");
+
+    public override LocString Description =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "HUNTED_TARGET.description");
+}
+
+/// <summary>
+/// 自訂狀態 5（多人專屬）：命運鎖鏈（Amount = 連帶傷害百分比，例如 25 或 50）
+/// 任一玩家受到未被格擋的傷害時，所有其他存活隊友承受對應比例的連帶生命流失。
+/// </summary>
+public sealed class FateChainPower : ModPowerTemplate
+{
+    private static bool _propagating;
+
+    public override PowerType Type => PowerType.Debuff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "FATE_CHAIN.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "FATE_CHAIN.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    public override async Task AfterDamageReceived(
+        PlayerChoiceContext choiceContext,
+        Creature target,
+        DamageResult result,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource)
+    {
+        if (_propagating || target != Owner || Owner == null || Amount <= 0 || result.UnblockedDamage <= 0)
+        {
+            return;
+        }
+
+        ICombatState? combatState = Owner.CombatState;
+        if (combatState == null)
+        {
+            return;
+        }
+
+        var teammates = combatState.PlayerCreatures
+            .Where(c => c != Owner && c.IsAlive)
+            .OrderBy(c => c.Player?.NetId ?? 0UL)
+            .ToList();
+
+        if (teammates.Count == 0)
+        {
+            return;
+        }
+
+        decimal sharedLoss = Math.Max(1m, DifficultyMath.RoundAwayFromZero(result.UnblockedDamage * Amount / 100m));
+
+        _propagating = true;
+        try
+        {
+            foreach (Creature mate in teammates)
+            {
+                if (mate.IsAlive)
+                {
+                    await CreatureCmd.Damage(
+                        choiceContext,
+                        mate,
+                        sharedLoss,
+                        ValueProp.Unblockable | ValueProp.Unpowered,
+                        null,
+                        null);
+                }
+            }
+        }
+        finally
+        {
+            _propagating = false;
+        }
+    }
+}
+
+/// <summary>
+/// 自訂狀態 6（傳奇詞條）：復仇：火與鋼（Amount = 半血以下減傷百分比，預設 45）
+/// 1. 生命低於 50% 時觸發極限狂暴：立刻獲得 +8 力量並回復 15% 最大生命，且半血以下攻擊減傷 45%。
+/// 2. 還原 CC#12 重生無敵：每隻敵人首次受到致命傷害時鎖血 1 HP，並免受所有攻擊傷害直到玩家下回合開始！
+/// </summary>
+public sealed class FireAndSteelPower : ModPowerTemplate
+{
+    private bool _enraged;
+    private bool _reviveUsed;
+    private bool _reviveInvulnerable;
+
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "FIRE_AND_STEEL.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "FIRE_AND_STEEL.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    private bool IsBelowHalfHp =>
+        Owner != null && Owner.IsAlive && Owner.MaxHp > 0 && Owner.CurrentHp * 2 <= Owner.MaxHp;
+
+    public override bool ShouldDieLate(Creature creature)
+    {
+        if (creature != Owner || _reviveUsed)
+        {
+            return true;
+        }
+
+        // 首次致命傷觸發「重生無敵」鎖血！
+        return false;
+    }
+
+    public override async Task AfterPreventingDeath(Creature creature)
+    {
+        if (creature != Owner || Owner == null || _reviveUsed)
+        {
+            return;
+        }
+
+        _reviveUsed = true;
+        _reviveInvulnerable = true;
+        Flash();
+
+        if (Owner.CurrentHp < 1)
+        {
+            Owner.SetCurrentHpInternal(1m);
+        }
+
+        // 若被直接滿血秒殺而跳過半血判定，此時補發狂暴力量（不額外回血，保持 1 血無敵威壓）
+        if (!_enraged)
+        {
+            _enraged = true;
+            int strengthGain = Amount >= 30 ? 5 : 3;
+            await PowerCmd.Apply<StrengthPower>(new ThrowingPlayerChoiceContext(), Owner, strengthGain, Owner, null);
+        }
+    }
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (target != Owner || Amount <= 0)
+        {
+            return 1m;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        {
+            return 1m;
+        }
+
+        // 重生無敵期間：免疫所有攻擊傷害直到玩家下回合開始
+        if (_reviveInvulnerable)
+        {
+            return 0m;
+        }
+
+        if (!IsBelowHalfHp)
+        {
+            return 1m;
+        }
+
+        decimal clampedReduction = Math.Clamp(Amount, 0, 90);
+        return (100m - clampedReduction) / 100m;
+    }
+
+    public override async Task AfterDamageReceived(
+        PlayerChoiceContext choiceContext,
+        Creature target,
+        DamageResult result,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource)
+    {
+        if (_enraged || target != Owner || Owner == null || !IsBelowHalfHp)
+        {
+            return;
+        }
+
+        _enraged = true;
+        int strengthGain = Amount >= 30 ? 5 : 3;
+        await PowerCmd.Apply<StrengthPower>(choiceContext, Owner, strengthGain, Owner, null);
+
+        if (Amount >= 30 && Owner.IsAlive)
+        {
+            decimal heal = Math.Max(1m, DifficultyMath.RoundAwayFromZero(Owner.MaxHp * 0.12m));
+            await CreatureCmd.Heal(Owner, heal);
+        }
+    }
+
+    public override Task AfterSideTurnStart(
+        CombatSide side,
+        IReadOnlyList<Creature> participants,
+        ICombatState combatState)
+    {
+        if (side == CombatSide.Player && _reviveInvulnerable)
+        {
+            _reviveInvulnerable = false;
+        }
+
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// 自訂狀態 7：鐵壁防禦（Amount = 第 1 回合攻擊免傷百分比，例如 30 / 55 / 80）
+/// 涵蓋整個第 1 回合（包含玩家第 1 回合與敵方第 1 回合），第 2 回合玩家回合開始時自動移除。
+/// </summary>
+public sealed class FirstTurnGuardPower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "FIRST_TURN_GUARD.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "FIRST_TURN_GUARD.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (target != Owner || Amount <= 0)
+        {
+            return 1m;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        {
+            return 1m;
+        }
+
+        decimal clampedReduction = Math.Clamp(Amount, 0, 100);
+        return (100m - clampedReduction) / 100m;
+    }
+
+    public override async Task AfterSideTurnStart(
+        CombatSide side,
+        IReadOnlyList<Creature> participants,
+        ICombatState combatState)
+    {
+        if (side == CombatSide.Player && combatState.RoundNumber >= 2 && Owner != null && Owner.IsAlive)
+        {
+            await PowerCmd.Remove(this);
+        }
+    }
+}
+
+/// <summary>
+/// 自訂狀態 8（傳奇詞條）：曼弗雷德・軍事訓練（Amount = 本回合剩餘閃避次數，預設 2）
+/// 每回合前 N 次受到的攻擊傷害大幅閃避減傷 75%，每回合玩家開始時自動刷新次數。
+/// </summary>
+public sealed class MilitaryTrainingPower : ModPowerTemplate
+{
+    private int _chargesPerTurn = 2;
+
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+    public override bool AllowNegative => false;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "MILITARY_TRAINING.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "MILITARY_TRAINING.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    public override Task AfterApplied(Creature? applier, CardModel? cardSource)
+    {
+        if (Amount > 0)
+        {
+            _chargesPerTurn = Amount;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (target != Owner || Amount <= 0)
+        {
+            return 1m;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        {
+            return 1m;
+        }
+
+        return 0.40m;
+    }
+
+    public override Task AfterDamageReceived(
+        PlayerChoiceContext choiceContext,
+        Creature target,
+        DamageResult result,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource)
+    {
+        if (target != Owner || Amount <= 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        {
+            return Task.CompletedTask;
+        }
+
+        SetAmount(Math.Max(0, Amount - 1), silent: true);
+        InvokeDisplayAmountChanged();
+        return Task.CompletedTask;
+    }
+
+    public override Task AfterSideTurnStart(
+        CombatSide side,
+        IReadOnlyList<Creature> participants,
+        ICombatState combatState)
+    {
+        if (side == CombatSide.Player && _chargesPerTurn > 0)
+        {
+            SetAmount(_chargesPerTurn, silent: true);
+            InvokeDisplayAmountChanged();
+        }
+
+        return Task.CompletedTask;
+    }
+}
+
+
+/// <summary>
+/// 自訂狀態 9（傳奇詞條）：浮士德・蛇眼狙擊（Amount = 距離紫箭發射的倒數回合；1 代表本回合觸發紫箭！）
+/// 每第 3 回合敵方發動蓄力紫箭：該回合攻擊傷害倍率 ×1.8，且破甲命中附加 2 層易傷。
+/// </summary>
+public sealed class FaustSnipePower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "FAUST_SNIPE.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "FAUST_SNIPE.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    private bool IsSnipeRound =>
+        Owner?.CombatState is { RoundNumber: > 0 } cs && cs.RoundNumber % 3 == 0;
+
+    private static int GetCountdownForRound(int roundNumber)
+    {
+        int r = Math.Max(1, roundNumber);
+        int mod = (r - 1) % 3;
+        return 3 - mod; // Round 1 -> 3, Round 2 -> 2, Round 3 -> 1 (Snipe!)
+    }
+
+    public override Task AfterApplied(Creature? applier, CardModel? cardSource)
+    {
+        int round = Owner?.CombatState?.RoundNumber ?? 1;
+        SetAmount(GetCountdownForRound(round), silent: true);
+        InvokeDisplayAmountChanged();
+        return Task.CompletedTask;
+    }
+
+    public override Task AfterSideTurnStart(
+        CombatSide side,
+        IReadOnlyList<Creature> participants,
+        ICombatState combatState)
+    {
+        if (side == CombatSide.Player)
+        {
+            SetAmount(GetCountdownForRound(combatState.RoundNumber), silent: true);
+            InvokeDisplayAmountChanged();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (dealer != Owner || !IsSnipeRound)
+        {
+            return 1m;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        {
+            return 1m;
+        }
+
+        return 1.50m;
+    }
+
+    public override async Task AfterDamageGiven(
+        PlayerChoiceContext choiceContext,
+        Creature? dealer,
+        DamageResult result,
+        ValueProp props,
+        Creature target,
+        CardModel? cardSource)
+    {
+        if (dealer != Owner || !IsSnipeRound || result.UnblockedDamage <= 0 || target == null || !target.IsAlive)
+        {
+            return;
+        }
+
+        await PowerCmd.Apply<VulnerablePower>(choiceContext, target, 1, Owner, null);
+    }
+}
+
+/// <summary>
+/// 自訂狀態 10（傳奇詞條）：薩卡茲騎士・個人訓練（Amount = 單段重擊額外增傷百分比，預設 45%）
+/// 敵方發動單段攻擊（非多段攻擊）時，傷害額外提升 Amount%。
+/// </summary>
+public sealed class KnightTrainingPower : ModPowerTemplate
+{
+    private bool? _executingSingleHit;
+
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "KNIGHT_TRAINING.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "KNIGHT_TRAINING.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    private bool IsSingleHitContext()
+    {
+        if (_executingSingleHit.HasValue)
+        {
+            return _executingSingleHit.Value;
+        }
+
+        IReadOnlyList<AbstractIntent>? intents = Owner?.Monster?.NextMove?.Intents;
+        if (intents == null)
+        {
+            return false;
+        }
+
+        bool hasAttack = false;
+        foreach (AbstractIntent intent in intents)
+        {
+            if (intent is AttackIntent attackIntent)
+            {
+                hasAttack = true;
+                if (attackIntent.Repeats > 1)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return hasAttack;
+    }
+
+    public override int ModifyAttackHitCount(AttackCommand attack, int hitCount)
+    {
+        if (attack.Attacker == Owner)
+        {
+            _executingSingleHit = hitCount <= 1;
+        }
+
+        return hitCount;
+    }
+
+    public override Task BeforeAttack(AttackCommand command)
+    {
+        if (command.Attacker == Owner && !_executingSingleHit.HasValue)
+        {
+            int hits = Traverse.Create(command).Field<int>("_hitCount").Value;
+            _executingSingleHit = hits <= 1;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public override Task AfterAttack(PlayerChoiceContext choiceContext, AttackCommand command)
+    {
+        if (command.Attacker == Owner)
+        {
+            _executingSingleHit = null;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (dealer != Owner || Amount <= 0 || !IsSingleHitContext())
+        {
+            return 1m;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        {
+            return 1m;
+        }
+
+        return 1m + (Amount / 100m);
+    }
+}
+
+/// <summary>
+/// 自訂狀態 11（可破解機制）：破桎蓄盾（Amount = 單人基礎蓄盾值：8 / 12 / 14）
+/// 每逢奇數回合（第 1、3、5...回合）玩家回合開始時，敵人獲得 Amount × 玩家人數（逐週期衰減 20%，最低 20%）護甲。
+/// • 破解解法：若玩家在該回合成功擊破該敵人的護甲，蓄力被打斷且敵人立刻獲得 2 層易傷！
+/// • 未破解懲罰：若敵方回合開始時護盾仍未被擊破，敵人獲得 +1 / +2 / +3 力量。
+/// </summary>
+public sealed class ZizaiShieldPower : ModPowerTemplate
+{
+    private bool _shieldActiveThisTurn;
+    private bool _shieldBrokenThisTurn;
+
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "ZIZAI_SHIELD.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "ZIZAI_SHIELD.description");
+            loc.Add("Amount", Amount);
+            loc.Add("Strength", GetStrengthPenalty());
+            return loc;
+        }
+    }
+
+    private int GetStrengthPenalty() => Amount >= 14 ? 3 : (Amount >= 12 ? 2 : 1);
+
+    public override async Task AfterSideTurnStart(
+        CombatSide side,
+        IReadOnlyList<Creature> participants,
+        ICombatState combatState)
+    {
+        if (Owner == null || !Owner.IsAlive || Amount <= 0)
+        {
+            return;
+        }
+
+        if (side == CombatSide.Player)
+        {
+            _shieldActiveThisTurn = false;
+            _shieldBrokenThisTurn = false;
+
+            if (combatState.RoundNumber % 2 == 1)
+            {
+                int playerCount = Math.Max(1, combatState.PlayerCreatures.Count);
+                int cycleIndex = Math.Max(0, (combatState.RoundNumber - 1) / 2);
+                decimal decay = DifficultyMath.GetTurnBlockDecayMultiplier(cycleIndex);
+                decimal shield = Math.Max(1m, DifficultyMath.RoundAwayFromZero(Amount * playerCount * decay));
+
+                await CreatureCmd.GainBlock(Owner, shield, ValueProp.Unpowered, null, fast: true);
+                _shieldActiveThisTurn = true;
+            }
+
+            return;
+        }
+
+        if (side == CombatSide.Enemy && _shieldActiveThisTurn && !_shieldBrokenThisTurn)
+        {
+            _shieldActiveThisTurn = false;
+            int strGain = GetStrengthPenalty();
+            await PowerCmd.Apply<StrengthPower>(new BlockingPlayerChoiceContext(), Owner, strGain, Owner, null);
+        }
+    }
+
+    public override async Task AfterBlockBroken(
+        PlayerChoiceContext choiceContext,
+        Creature target,
+        Creature? breaker)
+    {
+        if (target != Owner || !_shieldActiveThisTurn || Owner == null || !Owner.IsAlive)
+        {
+            return;
+        }
+
+        _shieldActiveThisTurn = false;
+        _shieldBrokenThisTurn = true;
+        Flash();
+
+        await PowerCmd.Apply<VulnerablePower>(choiceContext, Owner, 2, breaker, null);
+    }
+}
+
+/// <summary>
+/// 自訂狀態 12（可破解機制）：編隊協同（Amount = 減傷與增傷百分比，如 15 或 25）
+/// 場上有 2 隻以上存活敵人時，攻防同步提升 Amount%；只要優先擊殺小怪至場上僅剩最後 1 隻，效果立刻解除！
+/// </summary>
+public sealed class FormationSynergyPower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "FORMATION_SYNERGY.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "FORMATION_SYNERGY.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    private bool IsSynergyActive =>
+        Owner?.CombatState != null && Owner.CombatState.HittableEnemies.Count(e => e.IsAlive) >= 2;
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (!IsSynergyActive || Amount <= 0)
+        {
+            return 1m;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        {
+            return 1m;
+        }
+
+        if (target == Owner)
+        {
+            decimal clamped = Math.Clamp(Amount, 0, 75);
+            return (100m - clamped) / 100m;
+        }
+
+        if (dealer == Owner)
+        {
+            return 1m + (Amount / 100m);
+        }
+
+        return 1m;
+    }
+}
+
+/// <summary>
+/// 自訂狀態 13（可破解機制）：陣地推進（Amount = 未受血量傷害時獲得的力量，1 或 2）
+/// 只要玩家在該回合對這隻敵人造成至少 1 點生命傷害（破甲見血），敵方回合就不會觸發強化！
+/// </summary>
+public sealed class FrontlineAdvancePower : ModPowerTemplate
+{
+    private bool _tookHpDamageThisTurn;
+
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "FRONTLINE_ADVANCE.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "FRONTLINE_ADVANCE.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    public override Task AfterDamageReceived(
+        PlayerChoiceContext choiceContext,
+        Creature target,
+        DamageResult result,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource)
+    {
+        if (target == Owner && result.UnblockedDamage > 0)
+        {
+            _tookHpDamageThisTurn = true;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public override async Task AfterSideTurnStart(
+        CombatSide side,
+        IReadOnlyList<Creature> participants,
+        ICombatState combatState)
+    {
+        if (side == CombatSide.Player)
+        {
+            _tookHpDamageThisTurn = false;
+            return;
+        }
+
+        if (side == CombatSide.Enemy && !_tookHpDamageThisTurn && Owner != null && Owner.IsAlive && Amount > 0)
+        {
+            Flash();
+            await PowerCmd.Apply<StrengthPower>(new BlockingPlayerChoiceContext(), Owner, Amount, Owner, null);
+        }
+    }
+}
+
+/// <summary>
+/// 自訂狀態 14（可破解機制・套用於玩家）：神經損傷（Amount = 距離引爆的剩餘受擊次數：3 → 2 → 1 → 引爆並重置為 3）
+/// 僅在承受敵方未被格擋的傷害時推進計數（完全格擋即可安全控條）；疊滿 3 次才爆發一次額外傷害並清空。
+/// </summary>
+public sealed class NervousImpairmentPower : ModPowerTemplate
+{
+    private static bool _bursting;
+
+    public override PowerType Type => PowerType.Debuff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "NERVOUS_IMPAIRMENT.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "NERVOUS_IMPAIRMENT.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    public override async Task AfterDamageReceived(
+        PlayerChoiceContext choiceContext,
+        Creature target,
+        DamageResult result,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource)
+    {
+        if (_bursting ||
+            target != Owner ||
+            Owner == null ||
+            !Owner.IsAlive ||
+            dealer?.Side != CombatSide.Enemy ||
+            result.UnblockedDamage <= 0)
+        {
+            return;
+        }
+
+        if (Amount > 1)
+        {
+            SetAmount(Amount - 1, silent: true);
+            InvokeDisplayAmountChanged();
+            return;
+        }
+
+        // 累積滿 3 次：引爆神經損傷並重置計數器為 3！
+        SetAmount(3, silent: true);
+        InvokeDisplayAmountChanged();
+        Flash();
+
+        int burstDamage = 8;
+        int burstWeak = 0;
+        IRunState? runState = Owner.CombatState?.RunState;
+        if (runState != null && Entry.TryGetContractState(runState, out ContractRunState? contracts) && contracts != null)
+        {
+            if (contracts.NervousImpairmentBurstDamage > 0) burstDamage = contracts.NervousImpairmentBurstDamage;
+            burstWeak = contracts.NervousImpairmentBurstWeak;
+        }
+
+        _bursting = true;
+        try
+        {
+            await CreatureCmd.Damage(
+                choiceContext,
+                Owner,
+                burstDamage,
+                ValueProp.Unblockable | ValueProp.Unpowered,
+                null,
+                null);
+
+            if (burstWeak > 0 && Owner.IsAlive)
+            {
+                await PowerCmd.Apply<WeakPower>(choiceContext, Owner, burstWeak, null, null);
+            }
+        }
+        finally
+        {
+            _bursting = false;
+        }
+    }
+}
+
+/// <summary>
+/// 自訂狀態 15（可破解機制）：偏折力場（Amount = 本回合剩餘偏折次數，預設 1 或 2）
+/// 每回合前 N 次受到攻擊減傷 50%，每回合玩家開始自動刷新（用 0 費或低費小牌先破膜再打主輸出即可輕鬆破解！）。
+/// </summary>
+public sealed class DeflectionFieldPower : ModPowerTemplate
+{
+    private int _chargesPerTurn = 1;
+
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+    public override bool AllowNegative => false;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "DEFLECTION_FIELD.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "DEFLECTION_FIELD.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    public override Task AfterApplied(Creature? applier, CardModel? cardSource)
+    {
+        if (Amount > 0)
+        {
+            _chargesPerTurn = Amount;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (target != Owner || Amount <= 0)
+        {
+            return 1m;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        {
+            return 1m;
+        }
+
+        return 0.50m;
+    }
+
+    public override Task AfterDamageReceived(
+        PlayerChoiceContext choiceContext,
+        Creature target,
+        DamageResult result,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource)
+    {
+        if (target != Owner || Amount <= 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        {
+            return Task.CompletedTask;
+        }
+
+        SetAmount(Math.Max(0, Amount - 1), silent: true);
+        InvokeDisplayAmountChanged();
+        return Task.CompletedTask;
+    }
+
+    public override Task AfterSideTurnStart(
+        CombatSide side,
+        IReadOnlyList<Creature> participants,
+        ICombatState combatState)
+    {
+        if (side == CombatSide.Player && _chargesPerTurn > 0)
+        {
+            SetAmount(_chargesPerTurn, silent: true);
+            InvokeDisplayAmountChanged();
+        }
+
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// 自訂狀態 16（尖滅測試・可破解＋正反饋）：游擊隊傳令兵（Amount = 全場光環增傷與減傷百分比：15 或 25）
+/// 只要此敵人存活，場上所有敵人攻擊 +Amount%、受擊減傷 (Amount == 25 ? 20 : 15)%；
+/// 優先擊殺此傳令兵時，光環立刻瓦解，且其餘所有存活敵人立刻獲得 2 層虛弱！
+/// </summary>
+public sealed class HeraldLeaderPower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "HERALD_LEADER.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "HERALD_LEADER.description");
+            loc.Add("Amount", Amount);
+            loc.Add("Reduce", Amount >= 25 ? 20 : 15);
+            return loc;
+        }
+    }
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (Owner == null || !Owner.IsAlive || Amount <= 0)
+        {
+            return 1m;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        {
+            return 1m;
+        }
+
+        if (dealer?.Side == CombatSide.Enemy)
+        {
+            return 1m + (Amount / 100m);
+        }
+
+        if (target?.Side == CombatSide.Enemy)
+        {
+            decimal reducePct = Amount >= 25 ? 20m : 15m;
+            return (100m - reducePct) / 100m;
+        }
+
+        return 1m;
+    }
+
+    public override async Task AfterDeath(
+        PlayerChoiceContext choiceContext,
+        Creature creature,
+        CardModel? source,
+        bool wasRemovalPrevented,
+        float deathAnimLength)
+    {
+        if (wasRemovalPrevented || creature != Owner || Owner == null)
+        {
+            return;
+        }
+
+        ICombatState? combatState = Owner.CombatState;
+        if (combatState == null) return;
+
+        var otherEnemies = combatState.HittableEnemies.Where(e => e != Owner && e.IsAlive).ToList();
+        if (otherEnemies.Count > 0)
+        {
+            await PowerCmd.Apply<WeakPower>(choiceContext, otherEnemies, 2, null, null);
+        }
+    }
+}
+
+/// <summary>
+/// 自訂狀態 17（尖滅測試・可破解＋正反饋）：萊茵修復工程師（Amount = 每次修復比例：8 或 14%）
+/// 敵方每回合結束為血量比例最低的存活友軍回復 Amount% 生命並補甲（逐回合衰減 20%）；
+/// 優先擊殺工程師時，全體玩家奪取維修物資：回復 4 / 6 點生命並獲得 1 點能量！
+/// </summary>
+public sealed class RhineEngineerPower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "RHINE_ENGINEER.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "RHINE_ENGINEER.description");
+            loc.Add("Amount", Amount);
+            loc.Add("HealReward", Amount >= 14 ? 6 : 4);
+            return loc;
+        }
+    }
+
+    public override async Task BeforeSideTurnEnd(
+        PlayerChoiceContext choiceContext,
+        CombatSide side,
+        IEnumerable<Creature> participants)
+    {
+        if (side != CombatSide.Enemy || Owner == null || !Owner.IsAlive || Amount <= 0)
+        {
+            return;
+        }
+
+        ICombatState? combatState = Owner.CombatState;
+        if (combatState == null) return;
+
+        var aliveEnemies = combatState.HittableEnemies.Where(e => e.IsAlive).ToList();
+        if (aliveEnemies.Count == 0) return;
+
+        // 多怪戰優先修復其他血量比例最低的隊友；若只剩自己則修復自己
+        var others = aliveEnemies.Where(e => e != Owner).ToList();
+        Creature target = (others.Count > 0 ? others : aliveEnemies)
+            .OrderBy(e => e.MaxHp > 0 ? (decimal)e.CurrentHp / e.MaxHp : 1m)
+            .ThenBy(e => e.CurrentHp)
+            .First();
+
+        decimal healAmt = Math.Max(1m, DifficultyMath.RoundAwayFromZero(target.MaxHp * Amount / 100m));
+        await CreatureCmd.Heal(target, healAmt);
+
+        int playerCount = Math.Max(1, combatState.PlayerCreatures.Count);
+        int roundNum = Math.Max(1, combatState.RoundNumber);
+        decimal decay = DifficultyMath.GetTurnBlockDecayMultiplier(roundNum - 1);
+        int baseBlock = Amount >= 14 ? 9 : 5;
+        decimal gainBlock = Math.Max(1m, DifficultyMath.RoundAwayFromZero(baseBlock * playerCount * decay));
+        await CreatureCmd.GainBlock(target, gainBlock, ValueProp.Unpowered, null, fast: true);
+    }
+
+    public override async Task AfterDeath(
+        PlayerChoiceContext choiceContext,
+        Creature creature,
+        CardModel? source,
+        bool wasRemovalPrevented,
+        float deathAnimLength)
+    {
+        if (wasRemovalPrevented || creature != Owner || Owner == null)
+        {
+            return;
+        }
+
+        ICombatState? combatState = Owner.CombatState;
+        if (combatState == null) return;
+
+        decimal healReward = Amount >= 14 ? 6m : 4m;
+        foreach (Creature p in combatState.PlayerCreatures.Where(c => c.IsAlive && c.Player != null))
+        {
+            await CreatureCmd.Heal(p, healReward);
+            await PlayerCmd.GainEnergy(1m, p.Player!);
+        }
+    }
+}
+
+/// <summary>
+/// 自訂狀態 18（尖滅測試・可破解＋正反饋）：宿主急速癒合（Amount = 每回合回血百分比：6 或 10%）
+/// 敵方每回合結束回復 Amount% 最大生命；
+/// 但若此敵人身上帶有「任意負面狀態（Debuff）」，該回合完全禁療，且受到的攻擊傷害額外 +10%！
+/// </summary>
+public sealed class RapidHealingPower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "RAPID_HEALING.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "RAPID_HEALING.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    private bool HasAnyDebuff =>
+        Owner != null && Owner.Powers.Any(p => p.Type == PowerType.Debuff);
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (target == Owner && HasAnyDebuff && props.HasFlag(ValueProp.Move) && !props.HasFlag(ValueProp.Unblockable))
+        {
+            return 1.10m;
+        }
+
+        return 1m;
+    }
+
+    public override async Task BeforeSideTurnEnd(
+        PlayerChoiceContext choiceContext,
+        CombatSide side,
+        IEnumerable<Creature> participants)
+    {
+        if (side != CombatSide.Enemy || Owner == null || !Owner.IsAlive || Amount <= 0)
+        {
+            return;
+        }
+
+        if (HasAnyDebuff)
+        {
+            return;
+        }
+
+        decimal healAmt = Math.Max(1m, DifficultyMath.RoundAwayFromZero(Owner.MaxHp * Amount / 100m));
+        await CreatureCmd.Heal(Owner, healAmt);
+    }
+}
+
+/// <summary>
+/// 自訂狀態 19（尖滅測試・可破解＋正反饋）：穿甲弩箭（Amount = 穿透格擋百分比：15 或 25%）
+/// 敵方攻擊被玩家護甲格擋時，被擋下傷害的 Amount%（至少 1 點）仍穿透護甲直接扣血；
+/// 正反饋：每當玩家單次攻擊對其造成 ≥15 點傷害，攻擊者立刻獲得 3 / 5 點護甲（以攻代守）！
+/// </summary>
+public sealed class PiercingBoltsPower : ModPowerTemplate
+{
+    private static bool _piercing;
+
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "PIERCING_BOLTS.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "PIERCING_BOLTS.description");
+            loc.Add("Amount", Amount);
+            loc.Add("CounterBlock", Amount >= 25 ? 5 : 3);
+            return loc;
+        }
+    }
+
+    public override async Task AfterDamageGiven(
+        PlayerChoiceContext choiceContext,
+        Creature? dealer,
+        DamageResult result,
+        ValueProp props,
+        Creature target,
+        CardModel? cardSource)
+    {
+        if (_piercing || dealer != Owner || Owner == null || target == null || !target.IsAlive || Amount <= 0)
+        {
+            return;
+        }
+
+        if (target.Side != CombatSide.Player || result.BlockedDamage <= 0)
+        {
+            return;
+        }
+
+        decimal pierceLoss = Math.Max(1m, DifficultyMath.RoundAwayFromZero(result.BlockedDamage * Amount / 100m));
+        _piercing = true;
+        try
+        {
+            await CreatureCmd.Damage(
+                choiceContext,
+                target,
+                pierceLoss,
+                ValueProp.Unblockable | ValueProp.Unpowered,
+                null,
+                null);
+        }
+        finally
+        {
+            _piercing = false;
+        }
+    }
+
+    public override async Task AfterDamageReceived(
+        PlayerChoiceContext choiceContext,
+        Creature target,
+        DamageResult result,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource)
+    {
+        if (target != Owner || dealer == null || dealer.Side != CombatSide.Player || !dealer.IsAlive)
+        {
+            return;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || result.TotalDamage < 15)
+        {
+            return;
+        }
+
+        decimal counterBlock = Amount >= 25 ? 5m : 3m;
+        await CreatureCmd.GainBlock(dealer, counterBlock, ValueProp.Unpowered, null, fast: true);
+    }
+}
+
+/// <summary>
+/// 多人「獵殺標記」隊友傳盾機制：
+/// 當場上有玩家帶有【獵殺標記】時，未標記的存活隊友獲得護甲會自動轉移並疊加到被集火的目標身上！
+/// </summary>
+[HarmonyPatch(
+    typeof(CreatureCmd),
+    nameof(CreatureCmd.GainBlock),
+    [typeof(Creature), typeof(decimal), typeof(ValueProp), typeof(CardPlay), typeof(bool)])]
+internal static class TeammateBlockTransferPatch
+{
+    private static void Prefix(ref Creature creature, decimal amount)
+    {
+        if (creature == null || creature.Side != CombatSide.Player || !creature.IsAlive || amount <= 0m)
+        {
+            return;
+        }
+
+        ICombatState? combatState = creature.CombatState;
+        if (combatState == null || combatState.PlayerCreatures.Count < 2)
+        {
+            return;
+        }
+
+        if (creature.GetPower<HuntedTargetPower>() != null)
+        {
+            return;
+        }
+
+        Creature? huntedTarget = combatState.PlayerCreatures
+            .FirstOrDefault(c => c.IsAlive && c.GetPower<HuntedTargetPower>() != null);
+
+        if (huntedTarget != null && huntedTarget != creature)
+        {
+            creature = huntedTarget;
+        }
+    }
+}
+
+/// <summary>
+/// 環境：低能見度 III — 隱藏所有敵方行動意圖（替換為原生 UnknownIntent '?'）。
+/// </summary>
+[HarmonyPatch(typeof(NIntent), nameof(NIntent.UpdateIntent))]
+internal static class LowVisibilityIntentPatch
+{
+    private static readonly UnknownIntent SharedUnknownIntent = new();
+
+    private static void Prefix(ref AbstractIntent intent, Creature owner)
+    {
+        if (owner == null || owner.Side != CombatSide.Enemy)
+        {
+            return;
+        }
+
+        IRunState? runState = owner.CombatState?.RunState;
+        if (runState == null)
+        {
+            return;
+        }
+
+        if (Entry.TryGetContractState(runState, out ContractRunState? contracts) &&
+            contracts is { HideEnemyIntents: true })
+        {
+            intent = SharedUnknownIntent;
+        }
+    }
+}
+
+/// <summary>
+/// 同步敵方多段攻擊的圖標標籤（4x4）、總傷判定與懸停說明文字（造成 4 點傷害 4 次）。
+/// </summary>
+[HarmonyPatch(typeof(MultiAttackIntent))]
+internal static class MultiAttackIntentSyncPatch
+{
+    [HarmonyPatch(nameof(MultiAttackIntent.GetTotalDamage))]
+    [HarmonyPostfix]
+    private static void GetTotalDamagePostfix(
+        MultiAttackIntent __instance,
+        IEnumerable<Creature> targets,
+        Creature owner,
+        ref int __result)
+    {
+        if (__instance.Repeats <= 1 || owner == null)
+        {
+            return;
+        }
+
+        int bonusHits = owner.GetPowerAmount<MultiHitOverloadPower>();
+        if (bonusHits <= 0)
+        {
+            return;
+        }
+
+        int single = __instance.GetSingleDamage(targets, owner);
+        __result = single * (__instance.Repeats + bonusHits);
+    }
+
+    [HarmonyPatch(nameof(MultiAttackIntent.GetIntentLabel))]
+    [HarmonyPostfix]
+    private static void GetIntentLabelPostfix(
+        MultiAttackIntent __instance,
+        Creature owner,
+        ref LocString __result)
+    {
+        if (__instance.Repeats <= 1 || owner == null)
+        {
+            return;
+        }
+
+        int bonusHits = owner.GetPowerAmount<MultiHitOverloadPower>();
+        if (bonusHits <= 0)
+        {
+            return;
+        }
+
+        __result.Add("Repeat", __instance.Repeats + bonusHits);
+    }
+}
+
+[HarmonyPatch(typeof(AttackIntent), "GetIntentDescription")]
+internal static class AttackIntentDescriptionSyncPatch
+{
+    private static void Postfix(
+        AttackIntent __instance,
+        Creature owner,
+        ref LocString __result)
+    {
+        if (__instance.Repeats <= 1 || owner == null)
+        {
+            return;
+        }
+
+        int bonusHits = owner.GetPowerAmount<MultiHitOverloadPower>();
+        if (bonusHits <= 0)
+        {
+            return;
+        }
+
+        __result.Add("Repeat", __instance.Repeats + bonusHits);
+    }
+}

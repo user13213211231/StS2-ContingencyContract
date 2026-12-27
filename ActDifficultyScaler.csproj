@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>ActDifficultyScaler</AssemblyName>
+    <RootNamespace>ActDifficultyScaler</RootNamespace>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+
+    <!-- 遊戲與工作坊 RitsuLib 路徑（如有變動可於此調整） -->
+    <Sts2GameDir Condition="'$(Sts2GameDir)' == ''">C:\steam\steamapps\common\Slay the Spire 2</Sts2GameDir>
+    <Sts2DataDir>$(Sts2GameDir)\data_sts2_windows_x86_64</Sts2DataDir>
+    <RitsuLibDir Condition="'$(RitsuLibDir)' == ''">C:\steam\steamapps\workshop\content\2868840\3747602295</RitsuLibDir>
+    <RitsuLibReferenceTarget Condition="'$(RitsuLibReferenceTarget)' == ''">0.114.0</RitsuLibReferenceTarget>
+    <Sts2ModDeployDir>$(Sts2GameDir)\mods\ActDifficultyScaler</Sts2ModDeployDir>
+  </PropertyGroup>
+
+  <!-- 匯入 RitsuLib 官方參考設定 -->
+  <Import Project="$(RitsuLibDir)\RitsuLib.References.props" />
+
+  <!-- 遊戲本體與 Godot / Harmony 參考 -->
+  <ItemGroup>
+    <Reference Include="sts2" HintPath="$(Sts2DataDir)\sts2.dll" Private="False" />
+    <Reference Include="GodotSharp" HintPath="$(Sts2DataDir)\GodotSharp.dll" Private="False" />
+    <Reference Include="0Harmony" HintPath="$(Sts2DataDir)\0Harmony.dll" Private="False" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="mod_manifest.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="assets\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="localization\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- 編譯成功後自動部署 DLL、manifest、戰術圖示素材與多語系檔案至遊戲 mods 資料夾 -->
+  <Target Name="DeployToSts2Mods" AfterTargets="Build" Condition="Exists('$(Sts2GameDir)') and '$(SkipDeploy)' != 'true'">
+    <ItemGroup>
+      <AssetFiles Include="$(ProjectDir)assets\**\*" />
+      <LocFiles Include="$(ProjectDir)localization\**\*" />
+    </ItemGroup>
+    <MakeDir Directories="$(Sts2ModDeployDir);$(Sts2ModDeployDir)\assets;$(Sts2ModDeployDir)\localization" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(Sts2ModDeployDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)mod_manifest.json" DestinationFolder="$(Sts2ModDeployDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(AssetFiles)" DestinationFolder="$(Sts2ModDeployDir)\assets\%(RecursiveDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(LocFiles)" DestinationFolder="$(Sts2ModDeployDir)\localization\%(RecursiveDir)" SkipUnchangedFiles="true" />
+    <Message Importance="High" Text="[ActDifficultyScaler] 已部署 DLL、素材與多語系至 $(Sts2ModDeployDir)" />
+  </Target>
+
+</Project>

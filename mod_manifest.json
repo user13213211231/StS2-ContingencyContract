@@ -1,0 +1,17 @@
+{
+  "id": "ActDifficultyScaler",
+  "name": "危機合約：尖塔行動 (Contingency Contract: Spire)",
+  "author": "water",
+  "version": "0.10.0",
+  "description": "黑金／紅黑戰術簡約風《危機合約：尖塔行動》模組：結合章節動態難度縮放與 31 個詞條家族，包含 6 大【終極協議（唯一 Lv.3 · 高分 · 簽署發放即時獎勵 · 整局限簽 2 個）】、經典危機合約與尖滅測試詞條、多人專屬協同協議、內建詞條圖鑑與結算評分系統。",
+  "has_pck": false,
+  "has_dll": true,
+  "dependencies": [
+    {
+      "id": "STS2-RitsuLib",
+      "min_version": "0.6.12"
+    }
+  ],
+  "affects_gameplay": true,
+  "min_game_version": "0.114.0"
+}

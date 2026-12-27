@@ -1,0 +1,32 @@
+# .NET / C# 編譯產物與暫存檔
+bin/
+obj/
+out/
+*.dll
+*.pdb
+*.exe
+*.nupkg
+*.snupkg
+*.cache
+*.log
+
+# Visual Studio / Rider / VS Code 個人設定
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+
+# Godot 本機匯入快取（若未來加入 Godot 資源專案）
+.godot/
+*.import
+
+# 打包檔與作業系統雜檔
+*.zip
+*.7z
+Thumbs.db
+Desktop.ini
+.DS_Store
