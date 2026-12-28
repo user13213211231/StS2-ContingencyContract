@@ -17,6 +17,13 @@
     <Sts2ModDeployDir>$(Sts2GameDir)\mods\ActDifficultyScaler</Sts2ModDeployDir>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Compile Remove="tests\**" />
+    <EmbeddedResource Remove="tests\**" />
+    <None Remove="tests\**" />
+    <InternalsVisibleTo Include="ActDifficultyScaler.Tests" />
+  </ItemGroup>
+
   <!-- 匯入 RitsuLib 官方參考設定 -->
   <Import Project="$(RitsuLibDir)\RitsuLib.References.props" />
 

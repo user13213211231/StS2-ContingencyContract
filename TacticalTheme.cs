@@ -33,9 +33,60 @@ internal static class TacticalTheme
     public static readonly Color SupportBlue = new(0.231f, 0.643f, 0.910f, 1.0f);      // #3BA4E8
     public static readonly Color SupportBlueBright = new(0.431f, 0.776f, 1.000f, 1.0f);// #6EC6FF
 
+    public static readonly Color BenefitEmerald = new(0.260f, 0.790f, 0.560f, 1.0f);   // #42C98F
+    public static readonly Color BenefitBg = new(0.060f, 0.145f, 0.115f, 0.94f);
+    public static readonly Color RareViolet = new(0.670f, 0.500f, 0.960f, 1.0f);       // #AB80F5
+
     public static readonly Color TextPrimary = new(0.940f, 0.950f, 0.968f, 1.0f);      // #F0F2F7
     public static readonly Color TextSecondary = new(0.760f, 0.790f, 0.845f, 1.0f);
     public static readonly Color TextMuted = new(0.575f, 0.610f, 0.680f, 1.0f);
+
+    public static Color GetCollectibleRarityColor(CollectibleRarity rarity, bool isKingPiece = false)
+    {
+        if (isKingPiece) return GoldBright;
+        return rarity switch
+        {
+            CollectibleRarity.Legendary => GoldBright,
+            CollectibleRarity.Rare => RareViolet,
+            _ => SupportBlueBright
+        };
+    }
+
+    public static PanelContainer CreateBenefitBanner(string benefitText, float maxWidth = 262f)
+    {
+        var panel = new PanelContainer
+        {
+            CustomMinimumSize = new Vector2(maxWidth, 0f)
+        };
+        panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = BenefitBg,
+            BorderColor = BenefitEmerald,
+            BorderWidthLeft = 3,
+            BorderWidthTop = 1,
+            BorderWidthRight = 1,
+            BorderWidthBottom = 1,
+            CornerRadiusTopLeft = 2,
+            CornerRadiusTopRight = 2,
+            CornerRadiusBottomLeft = 2,
+            CornerRadiusBottomRight = 2,
+            ContentMarginLeft = 8,
+            ContentMarginTop = 5,
+            ContentMarginRight = 8,
+            ContentMarginBottom = 5
+        });
+
+        var lbl = new Label
+        {
+            Text = $"✦ 正收益：{benefitText}",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(Math.Max(120f, maxWidth - 20f), 0f)
+        };
+        lbl.AddThemeFontSizeOverride("font_size", 12);
+        lbl.AddThemeColorOverride("font_color", BenefitEmerald);
+        panel.AddChild(lbl);
+        return panel;
+    }
 
     public static Color GetRiskAccent(int riskLevel) => riskLevel switch
     {

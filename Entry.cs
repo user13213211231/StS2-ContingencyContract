@@ -16,7 +16,7 @@ namespace ActDifficultyScaler;
 public static class Entry
 {
     public const string ModId = "ActDifficultyScaler";
-    public const string Version = "0.10.0";
+    public const string Version = "0.11.0";
     public const string RunConfigKey = "act_difficulty_config";
     public const string ContractStateKey = "act_contract_state";
     public const string DefaultsKey = "defaults";
@@ -96,6 +96,7 @@ public static class Entry
             {
                 DifficultyCombatModel.ClearTransientCombatState();
                 ContractSelectionOverlay.CloseActive();
+                CollectibleSelectionOverlay.CloseActive();
                 DifficultyHudPanel.ResetRecentChanges();
 
                 if (TryGetRunConfig(evt.RunState, out DifficultyRunConfig config))
@@ -113,14 +114,16 @@ public static class Entry
             {
                 DifficultyCombatModel.ClearTransientCombatState();
                 ContractSelectionOverlay.CloseActive();
+                CollectibleSelectionOverlay.CloseActive();
                 DifficultyHudPanel.ResetRecentChanges();
 
                 if (IsAuthoritativeHost() && TryGetContractState(evt.RunState, out ContractRunState? contracts) && contracts != null)
                 {
                     ContractMultiplayerSync.BroadcastFromHost(contracts);
-                    ContractSelectionOverlay.ReopenPendingIfNeeded(evt.RunState);
                 }
 
+                ContractSelectionOverlay.ReopenPendingIfNeeded(evt.RunState);
+                CollectibleSelectionOverlay.CheckAndOpenForLocalPlayer(evt.RunState);
                 DifficultyHudPanel.RefreshActive();
             }, true);
 
@@ -128,6 +131,7 @@ public static class Entry
             {
                 DifficultyCombatModel.ClearTransientCombatState();
                 ContractSelectionOverlay.CloseActive();
+                CollectibleSelectionOverlay.CloseActive();
                 ContractCodexOverlay.CloseActive();
             }, true);
 

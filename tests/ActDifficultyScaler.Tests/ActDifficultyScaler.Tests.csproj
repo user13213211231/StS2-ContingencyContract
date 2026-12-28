@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+
+    <!-- 沿用與主模組一致的遊戲與 RitsuLib 路徑（可由外部參數覆寫） -->
+    <Sts2GameDir Condition="'$(Sts2GameDir)' == ''">C:\steam\steamapps\common\Slay the Spire 2</Sts2GameDir>
+    <Sts2DataDir>$(Sts2GameDir)\data_sts2_windows_x86_64</Sts2DataDir>
+    <RitsuLibDir Condition="'$(RitsuLibDir)' == ''">C:\steam\steamapps\workshop\content\2868840\3747602295</RitsuLibDir>
+    <RitsuLibReferenceTarget Condition="'$(RitsuLibReferenceTarget)' == ''">0.114.0</RitsuLibReferenceTarget>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.0.1">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!-- 參考主模組（編譯測試時略過部署遊戲資料夾） -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\ActDifficultyScaler.csproj" AdditionalProperties="SkipDeploy=true" />
+  </ItemGroup>
+
+  <!-- 匯入 RitsuLib 與遊戲本體參考，讓測試能直接載入真實型別 -->
+  <Import Project="$(RitsuLibDir)\RitsuLib.References.props" />
+  <ItemGroup>
+    <Reference Include="sts2" HintPath="$(Sts2DataDir)\sts2.dll" Private="False" />
+    <Reference Include="GodotSharp" HintPath="$(Sts2DataDir)\GodotSharp.dll" Private="False" />
+    <Reference Include="0Harmony" HintPath="$(Sts2DataDir)\0Harmony.dll" Private="False" />
+  </ItemGroup>
+
+  <!-- 把專案根目錄、遊戲目錄與 RitsuLib 目錄注入編譯期常數，供執行期組件解析與靜態掃描使用 -->
+  <ItemGroup>
+    <AssemblyMetadata Include="ModProjectRoot" Value="$(MSBuildProjectDirectory)\..\.." />
+    <AssemblyMetadata Include="Sts2DataDir" Value="$(Sts2DataDir)" />
+    <AssemblyMetadata Include="RitsuLibDir" Value="$(RitsuLibDir)" />
+    <AssemblyMetadata Include="RitsuLibReferenceTarget" Value="$(RitsuLibReferenceTarget)" />
+  </ItemGroup>
+
+</Project>

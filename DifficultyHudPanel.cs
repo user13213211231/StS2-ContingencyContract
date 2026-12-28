@@ -32,6 +32,8 @@ public static class DifficultyHudPanel
         public Label NextActLabel { get; set; } = null!;
         public Label ContractHeaderLabel { get; set; } = null!;
         public VBoxContainer ContractGroupsContainer { get; set; } = null!;
+        public Label CollectibleStatusLabel { get; set; } = null!;
+        public Button ClaimCollectibleButton { get; set; } = null!;
         public Label RecentChangeLabel { get; set; } = null!;
         public TacticalTooltipPopup Tooltip { get; set; } = null!;
         public Godot.Timer PollTimer { get; set; } = null!;
@@ -280,6 +282,50 @@ public static class DifficultyHudPanel
         contractVBox.AddChild(groupsContainer);
         state.ContractGroupsContainer = groupsContainer;
 
+        // 區塊 2.5：集成戰略收藏品進度與已收錄清單
+        var colBlock = new PanelContainer
+        {
+            CustomMinimumSize = new Vector2(InnerWidth, 0f)
+        };
+        colBlock.AddThemeStyleboxOverride("panel", TacticalTheme.CreateDataBlockStyle(TacticalTheme.BenefitEmerald));
+        body.AddChild(colBlock);
+
+        var colVBox = new VBoxContainer
+        {
+            CustomMinimumSize = new Vector2(InnerWidth - 24f, 0f)
+        };
+        colVBox.AddThemeConstantOverride("separation", 6);
+        colBlock.AddChild(colVBox);
+
+        var colStatusLabel = new Label
+        {
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(InnerWidth - 24f, 0f)
+        };
+        colStatusLabel.AddThemeFontSizeOverride("font_size", 13);
+        colStatusLabel.AddThemeColorOverride("font_color", TacticalTheme.TextPrimary);
+        colVBox.AddChild(colStatusLabel);
+        state.CollectibleStatusLabel = colStatusLabel;
+
+        var claimColBtn = new Button
+        {
+            Text = "★ 領取集成戰略藏品",
+            CustomMinimumSize = new Vector2(0f, 32f),
+            Visible = false
+        };
+        TacticalTheme.ApplyButtonStyle(claimColBtn, TacticalButtonKind.GoldPrimary, 13);
+        claimColBtn.Pressed += () =>
+        {
+            RunState? rs = RunManager.Instance?.DebugOnlyGetState();
+            if (rs != null)
+            {
+                state.Tooltip.Hide();
+                CollectibleSelectionOverlay.CheckAndOpenForLocalPlayer(rs);
+            }
+        };
+        colVBox.AddChild(claimColBtn);
+        state.ClaimCollectibleButton = claimColBtn;
+
         // 區塊 3：最近戰鬥換算
         var recentLabel = new Label
         {
@@ -445,11 +491,15 @@ public static class DifficultyHudPanel
         bool waiting = _waitingForHostContract;
         string tagKey = string.Join(",", contracts.SelectedTagIds);
         string supKey = string.Join(",", config.EnabledSupportIds);
+        ulong localNetId = CollectibleSelectionOverlay.ResolveLocalPlayerNetId(runState);
+        IReadOnlyList<string> localColIds = contracts.GetPlayerCollectibleIds(localNetId);
+        int pendingColPicks = contracts.GetPendingCollectiblePicks(localNetId);
+        string colKey = $"{string.Join(",", localColIds)}#{pendingColPicks}";
 
         string signature =
             $"{actIndex}|{totalFloor}|{config.HpBonusBp}|{config.AttackBonusBp}|{config.BlockBonusBp}|" +
             $"{config.AttackMaxMultiplierBp}|{config.AttackMaxSingleHitDamage}|{config.ContractIntervalFloors}|" +
-            $"{tagKey}|{supKey}|{contracts.LastProcessedMilestone}|{waiting}|{hpRecent}|{atkRecent}|{blkRecent}";
+            $"{tagKey}|{supKey}|{colKey}|{contracts.LastProcessedMilestone}|{waiting}|{hpRecent}|{atkRecent}|{blkRecent}";
 
         if (!force && string.Equals(state.LastRenderedSignature, signature, StringComparison.Ordinal))
         {
@@ -552,6 +602,36 @@ public static class DifficultyHudPanel
                 onUnhover: () => state.Tooltip.Hide());
 
             state.ContractGroupsContainer.Visible = contracts.SelectedTagIds.Count > 0;
+        }
+
+        // 更新集成戰略收藏品進度與已收錄清單
+        CollectibleAggregate localAgg = contracts.GetPlayerCollectibles(localNetId);
+        int progress = contracts.GetNextCollectibleProgress();
+        var colSb = new StringBuilder();
+        colSb.Append($"集成戰略藏品 // 進度 {progress}/{CollectibleCatalog.RiskPerCollectible}  ｜  已收錄 {localAgg.OwnedCount} 件");
+        if (localAgg.HasKingSetBonus)
+        {
+            colSb.Append("  ｜  👑 王者威儀");
+        }
+        else if (localAgg.KingPieceCount == 1)
+        {
+            colSb.Append("  ｜  👑 國王 1/2");
+        }
+
+        if (localColIds.Count > 0)
+        {
+            string names = string.Join(" · ", localColIds
+                .Select(id => CollectibleCatalog.TryGet(id, out CollectibleDefinition d) ? d.Name : id));
+            colSb.Append($"\n{names}");
+        }
+
+        state.CollectibleStatusLabel.Text = colSb.ToString();
+        state.ClaimCollectibleButton.Visible = pendingColPicks > 0;
+        if (pendingColPicks > 0)
+        {
+            state.ClaimCollectibleButton.Text = pendingColPicks > 1
+                ? $"★ 領取集成戰略藏品（尚餘 {pendingColPicks} 次）"
+                : "★ 領取集成戰略藏品（三選一）";
         }
 
         state.RecentChangeLabel.Text =

@@ -123,7 +123,7 @@ public static class ContractCodexOverlay
 
         var codeTag = new Label
         {
-            Text = $"CONTINGENCY CONTRACT: SPIRE // {ContractCatalog.Families.Count} 個危機家族 · {ContractCatalog.All.Count} 階 · {SupportContractCatalog.All.Count} 項支援合約"
+            Text = $"CONTINGENCY CONTRACT: SPIRE // {ContractCatalog.Families.Count} 危機家族 · {SupportContractCatalog.All.Count} 支援合約 · {CollectibleCatalog.All.Count} 集成戰略藏品"
         };
         codeTag.AddThemeFontSizeOverride("font_size", 12);
         codeTag.AddThemeColorOverride("font_color", TacticalTheme.CrimsonBright);
@@ -169,16 +169,30 @@ public static class ContractCodexOverlay
         listVBox.AddThemeConstantOverride("separation", 10);
         scroll.AddChild(listVBox);
 
-        var tabButtons = new List<(Button Button, ContractCategory? Filter, bool IsSupportTab)>();
+        var tabButtons = new List<(Button Button, ContractCategory? Filter, int SpecialTab)>();
+        // SpecialTab: 0 = 危機詞條, 1 = 支援合約, 2 = 集成戰略藏品
         ContractCategory? activeFilter = null;
-        bool showingSupport = false;
+        int activeSpecialTab = 0;
 
         var enabledSupportIds = new HashSet<string>(StringComparer.Ordinal);
-        if (runState != null && Entry.TryGetRunConfig(runState, out DifficultyRunConfig runCfg))
+        var ownedCollectibleIds = new HashSet<string>(StringComparer.Ordinal);
+        if (runState != null)
         {
-            foreach (string supId in runCfg.EnabledSupportIds)
+            if (Entry.TryGetRunConfig(runState, out DifficultyRunConfig runCfg))
             {
-                enabledSupportIds.Add(supId);
+                foreach (string supId in runCfg.EnabledSupportIds)
+                {
+                    enabledSupportIds.Add(supId);
+                }
+            }
+
+            if (Entry.TryGetContractState(runState, out ContractRunState? curState) && curState != null)
+            {
+                ulong localNetId = CollectibleSelectionOverlay.ResolveLocalPlayerNetId(runState);
+                foreach (string cid in curState.GetPlayerCollectibleIds(localNetId))
+                {
+                    ownedCollectibleIds.Add(cid);
+                }
             }
         }
 
@@ -189,20 +203,28 @@ public static class ContractCodexOverlay
                 child.QueueFree();
             }
 
-            foreach ((Button btn, ContractCategory? filter, bool isSupportTab) in tabButtons)
+            foreach ((Button btn, ContractCategory? filter, int specialTab) in tabButtons)
             {
-                bool selected = isSupportTab ? showingSupport : (!showingSupport && filter == activeFilter);
+                bool selected = specialTab == activeSpecialTab && (specialTab != 0 || filter == activeFilter);
                 TacticalButtonKind kind = selected
-                    ? (isSupportTab ? TacticalButtonKind.SupportBlue : TacticalButtonKind.GoldPrimary)
+                    ? (specialTab == 1 ? TacticalButtonKind.SupportBlue : TacticalButtonKind.GoldPrimary)
                     : TacticalButtonKind.Ghost;
-                TacticalTheme.ApplyButtonStyle(btn, kind, 12);
+                TacticalTheme.ApplyButtonStyle(btn, kind, 11);
             }
 
-            if (showingSupport)
+            if (activeSpecialTab == 1)
             {
                 foreach (SupportContractDefinition sup in SupportContractCatalog.All)
                 {
                     listVBox.AddChild(BuildCodexSupportEntry(sup, enabledSupportIds.Contains(sup.Id)));
+                }
+            }
+            else if (activeSpecialTab == 2)
+            {
+                listVBox.AddChild(BuildCollectibleIntroBanner(ownedCollectibleIds));
+                foreach (CollectibleDefinition col in CollectibleCatalog.All)
+                {
+                    listVBox.AddChild(BuildCodexCollectibleEntry(col, ownedCollectibleIds.Contains(col.Id)));
                 }
             }
             else
@@ -235,27 +257,41 @@ public static class ContractCodexOverlay
             ContractCategory? captured = filter;
             tabBtn.Pressed += () =>
             {
-                showingSupport = false;
+                activeSpecialTab = 0;
                 activeFilter = captured;
                 RenderList();
             };
-            tabButtons.Add((tabBtn, filter, false));
+            tabButtons.Add((tabBtn, filter, 0));
             tabRow.AddChild(tabBtn);
         }
 
         var supportTabBtn = new Button
         {
-            Text = $"支援合約 ({SupportContractCatalog.All.Count})",
+            Text = $"支援 ({SupportContractCatalog.All.Count})",
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             CustomMinimumSize = new Vector2(0f, 34f)
         };
         supportTabBtn.Pressed += () =>
         {
-            showingSupport = true;
+            activeSpecialTab = 1;
             RenderList();
         };
-        tabButtons.Add((supportTabBtn, null, true));
+        tabButtons.Add((supportTabBtn, null, 1));
         tabRow.AddChild(supportTabBtn);
+
+        var colTabBtn = new Button
+        {
+            Text = $"藏品 ({CollectibleCatalog.All.Count})",
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0f, 34f)
+        };
+        colTabBtn.Pressed += () =>
+        {
+            activeSpecialTab = 2;
+            RenderList();
+        };
+        tabButtons.Add((colTabBtn, null, 2));
+        tabRow.AddChild(colTabBtn);
 
         RenderList();
         TacticalTheme.AnimateFadeIn(backdrop, 0.16f);
@@ -378,6 +414,11 @@ public static class ContractCodexOverlay
             desc.AddThemeColorOverride("font_color", isSignedTier ? TacticalTheme.GoldBright : TacticalTheme.TextSecondary);
             tierRow.AddChild(desc);
 
+            if (!string.IsNullOrWhiteSpace(tier.BenefitSummary))
+            {
+                box.AddChild(TacticalTheme.CreateBenefitBanner(tier.BenefitSummary!, 856f));
+            }
+
             if (tier.SignupReward is { HasAnyReward: true })
             {
                 box.AddChild(TacticalTheme.CreateRewardBanner(tier.SignupReward, 856f));
@@ -456,6 +497,100 @@ public static class ContractCodexOverlay
         desc.AddThemeFontSizeOverride("font_size", 14);
         desc.AddThemeColorOverride("font_color", TacticalTheme.TextPrimary);
         box.AddChild(desc);
+
+        return card;
+    }
+
+    private static PanelContainer BuildCollectibleIntroBanner(HashSet<string> ownedIds)
+    {
+        CollectibleAggregate agg = CollectibleCatalog.Aggregate(ownedIds);
+        var banner = new PanelContainer
+        {
+            CustomMinimumSize = new Vector2(884f, 0f)
+        };
+        banner.AddThemeStyleboxOverride("panel", TacticalTheme.CreateDataBlockStyle(TacticalTheme.GoldBright));
+
+        var lbl = new Label
+        {
+            Text = $"集成戰略收藏品規則：每累計滿 {CollectibleCatalog.RiskPerCollectible} 點危機等級，每位玩家各自獨立觸發一次「收藏品三選一」（共 {CollectibleCatalog.All.Count} 件原汁原味方舟經典藏品）。\n" +
+                   $"👑 國王套裝聯動：集齊任意 ≥2 件國王藏品立刻解鎖【王者威儀】（每回合基礎能量 +1、攻擊傷害 +10%）｜目前你已收錄 {agg.OwnedCount} 件（國王件 {agg.KingPieceCount}/4）。",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(856f, 0f)
+        };
+        lbl.AddThemeFontSizeOverride("font_size", 13);
+        lbl.AddThemeColorOverride("font_color", TacticalTheme.GoldBright);
+        banner.AddChild(lbl);
+        return banner;
+    }
+
+    private static PanelContainer BuildCodexCollectibleEntry(CollectibleDefinition col, bool isOwned)
+    {
+        Color accent = TacticalTheme.GetCollectibleRarityColor(col.Rarity, col.IsKingPiece);
+        var card = new PanelContainer
+        {
+            CustomMinimumSize = new Vector2(884f, 0f),
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        card.AddThemeStyleboxOverride("panel", TacticalTheme.CreateDataBlockStyle(accent));
+
+        var box = new VBoxContainer
+        {
+            CustomMinimumSize = new Vector2(856f, 0f)
+        };
+        box.AddThemeConstantOverride("separation", 5);
+        card.AddChild(box);
+
+        var topRow = new HBoxContainer();
+        topRow.AddThemeConstantOverride("separation", 8);
+        box.AddChild(topRow);
+
+        var nameLbl = new Label { Text = col.Name };
+        nameLbl.AddThemeFontSizeOverride("font_size", 17);
+        nameLbl.AddThemeColorOverride("font_color", accent);
+        topRow.AddChild(nameLbl);
+
+        var metaLbl = new Label
+        {
+            Text = $"[{CollectibleCatalog.GetRarityLabel(col.Rarity)} · {(col.IsKingPiece ? "👑 國王套裝" : CollectibleCatalog.GetCategoryLabel(col.Category))}]"
+        };
+        metaLbl.AddThemeFontSizeOverride("font_size", 12);
+        metaLbl.AddThemeColorOverride("font_color", TacticalTheme.TextMuted);
+        topRow.AddChild(metaLbl);
+
+        if (isOwned)
+        {
+            var ownedLbl = new Label { Text = "✓ 本局已收錄" };
+            ownedLbl.AddThemeFontSizeOverride("font_size", 12);
+            ownedLbl.AddThemeColorOverride("font_color", TacticalTheme.BenefitEmerald);
+            topRow.AddChild(ownedLbl);
+        }
+
+        var loreLbl = new Label
+        {
+            Text = col.Lore,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        loreLbl.AddThemeFontSizeOverride("font_size", 11);
+        loreLbl.AddThemeColorOverride("font_color", TacticalTheme.TextMuted);
+        topRow.AddChild(loreLbl);
+
+        box.AddChild(TacticalTheme.CreateDivider());
+
+        var desc = new Label
+        {
+            Text = col.Description,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(850f, 0f)
+        };
+        desc.AddThemeFontSizeOverride("font_size", 14);
+        desc.AddThemeColorOverride("font_color", TacticalTheme.TextPrimary);
+        box.AddChild(desc);
+
+        if (col.ImmediateReward is { HasAnyReward: true })
+        {
+            box.AddChild(TacticalTheme.CreateRewardBanner(col.ImmediateReward, 850f));
+        }
 
         return card;
     }

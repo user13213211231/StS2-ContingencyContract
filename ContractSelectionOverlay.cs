@@ -6,13 +6,16 @@ namespace ActDifficultyScaler;
 
 /// <summary>
 /// 危機合約「詞條家族分級 3 選 1」戰術抉擇彈窗（黑金／紅黑戰術簡約風）。
-/// 每次抽出 3 個本局尚未選過的不同詞條家族，玩家可在每張卡片內自由切換該家族支援的 Lv.1 / Lv.2 / Lv.3 等級並簽署；
-/// 選過某家族任一等級後，該家族即鎖定不再重複抽出。
+/// - 單人模式：玩家自由切換每張卡片的 Lv.1~3 等級並直接簽署。
+/// - 多人模式（≥2 人）：房主與隊友同時開啟同屏投票介面；只有房主可切換各卡片等級（即時同步給全隊），
+///   每位玩家各自投票選擇詞條或放棄，全員投完（或房主提前結算）依多數決生效，平手則隨機抽選！
 /// </summary>
 public static class ContractSelectionOverlay
 {
     private const string OverlayNodeName = "ActDifficultyContractOverlay";
     private static Control? _activeOverlay;
+    private static int _activeMilestone;
+    private static Action? _refreshActiveVisuals;
 
     public static void CloseActive()
     {
@@ -22,6 +25,8 @@ public static class ContractSelectionOverlay
         }
 
         _activeOverlay = null;
+        _activeMilestone = 0;
+        _refreshActiveVisuals = null;
     }
 
     public static void CheckAndTrigger(RunState runState)
@@ -50,7 +55,15 @@ public static class ContractSelectionOverlay
 
         if (!Entry.IsAuthoritativeHost())
         {
-            DifficultyHudPanel.SetWaitingForHostContract(true);
+            if (state.PendingMilestone == targetMilestone && state.PendingOfferFamilyIds.Count > 0)
+            {
+                OnMultiplayerStateSynced(runState);
+            }
+            else
+            {
+                DifficultyHudPanel.SetWaitingForHostContract(true);
+            }
+
             return;
         }
 
@@ -68,6 +81,8 @@ public static class ContractSelectionOverlay
                     s.LastProcessedMilestone = targetMilestone;
                     s.PendingMilestone = 0;
                     s.PendingOfferFamilyIds.Clear();
+                    s.PendingOfferTierIndices.Clear();
+                    s.PendingVotes.Clear();
                 });
                 ContractMultiplayerSync.BroadcastFromHost(Entry.GetOrCreateContractState(runState));
                 return;
@@ -77,6 +92,8 @@ public static class ContractSelectionOverlay
             {
                 s.PendingMilestone = targetMilestone;
                 s.PendingOfferFamilyIds = offerFamilies;
+                s.PendingOfferTierIndices = offerFamilies.ToDictionary(f => f, _ => 0, StringComparer.Ordinal);
+                s.PendingVotes.Clear();
             });
 
             state = Entry.GetOrCreateContractState(runState);
@@ -89,11 +106,6 @@ public static class ContractSelectionOverlay
 
     public static void ReopenPendingIfNeeded(RunState runState)
     {
-        if (!Entry.IsAuthoritativeHost())
-        {
-            return;
-        }
-
         if (!Entry.TryGetContractState(runState, out ContractRunState? state) || state == null)
         {
             return;
@@ -108,6 +120,136 @@ public static class ContractSelectionOverlay
         }
     }
 
+    /// <summary>
+    /// 當客戶端收到房主廣播的最新狀態時，同步開啟、即時刷新或關閉多人詞條投票介面。
+    /// </summary>
+    internal static void OnMultiplayerStateSynced(RunState runState)
+    {
+        if (!Entry.TryGetContractState(runState, out ContractRunState? state) || state == null)
+        {
+            return;
+        }
+
+        state.Normalize();
+        bool hasPending = state.PendingMilestone > state.LastProcessedMilestone && state.PendingOfferFamilyIds.Count > 0;
+        if (!hasPending)
+        {
+            if (_activeOverlay != null)
+            {
+                CloseActive();
+            }
+
+            return;
+        }
+
+        if (_activeOverlay != null && GodotObject.IsInstanceValid(_activeOverlay) && _activeMilestone == state.PendingMilestone)
+        {
+            _refreshActiveVisuals?.Invoke();
+            return;
+        }
+
+        Callable.From(() =>
+            ShowOverlay(runState, runState.TotalFloor, state.PendingMilestone, [.. state.PendingOfferFamilyIds]))
+            .CallDeferred();
+    }
+
+    /// <summary>
+    /// 房主端記錄任一玩家的投票（來自本機房主或隊友 Sidecar），並於全員投完時自動結算。
+    /// </summary>
+    internal static void RecordVoteOnHost(RunState runState, ulong playerNetId, int milestone, string choiceKey)
+    {
+        if (!Entry.IsAuthoritativeHost())
+        {
+            return;
+        }
+
+        ContractRunState state = Entry.GetOrCreateContractState(runState);
+        state.Normalize();
+        if (state.PendingMilestone != milestone || state.PendingOfferFamilyIds.Count == 0)
+        {
+            return;
+        }
+
+        if (!ContractVoteEngine.IsValidChoice(choiceKey, state.PendingOfferFamilyIds))
+        {
+            return;
+        }
+
+        Entry.ContractState.Modify(runState, s =>
+        {
+            s.PendingVotes[ContractRunState.PlayerKey(playerNetId)] = choiceKey;
+        });
+
+        ContractRunState updated = Entry.GetOrCreateContractState(runState);
+        ContractMultiplayerSync.BroadcastFromHost(updated);
+        _refreshActiveVisuals?.Invoke();
+
+        List<ulong> allPlayerIds = runState.Players.Select(p => p.NetId).ToList();
+        if (ContractVoteEngine.AreAllPlayersVoted(allPlayerIds, updated.PendingOfferFamilyIds, updated.PendingVotes))
+        {
+            FinalizeMultiplayerVoteOnHost(runState, milestone);
+        }
+    }
+
+    /// <summary>
+    /// 房主切換某張候選詞條的等級（Lv.1~3）並即時同步給全隊。
+    /// </summary>
+    private static void SetOfferTierOnHost(RunState runState, string familyId, int tierIndex)
+    {
+        if (!Entry.IsAuthoritativeHost())
+        {
+            return;
+        }
+
+        int clamped = ContractVoteEngine.ClampTierIndex(familyId, tierIndex);
+        Entry.ContractState.Modify(runState, s =>
+        {
+            s.PendingOfferTierIndices[familyId] = clamped;
+        });
+
+        ContractRunState updated = Entry.GetOrCreateContractState(runState);
+        ContractMultiplayerSync.BroadcastFromHost(updated);
+        _refreshActiveVisuals?.Invoke();
+    }
+
+    /// <summary>
+    /// 房主執行多數決／平手隨機結算並廣播最終結果給全隊。
+    /// </summary>
+    private static void FinalizeMultiplayerVoteOnHost(RunState runState, int milestone)
+    {
+        if (!Entry.IsAuthoritativeHost())
+        {
+            return;
+        }
+
+        ContractRunState state = Entry.GetOrCreateContractState(runState);
+        state.Normalize();
+        if (state.PendingMilestone != milestone || state.PendingOfferFamilyIds.Count == 0)
+        {
+            return;
+        }
+
+        int tieSeed = HashCode.Combine(
+            runState.Rng.StringSeed,
+            "vote_tiebreak",
+            milestone,
+            state.SelectedTagIds.Count,
+            state.PendingVotes.Count);
+
+        ContractVoteResolution resolution = ContractVoteEngine.Resolve(
+            state.PendingOfferFamilyIds,
+            state.PendingOfferTierIndices,
+            state.PendingVotes,
+            tieSeed);
+
+        Entry.Logger.Info(
+            $"[{Entry.ModId}] Multiplayer vote resolved (milestone={milestone}): " +
+            $"winner={resolution.WinningTagId ?? "SKIP"}, votes={resolution.WinningVoteCount}, tieBroken={resolution.WasTieBroken}");
+
+        CommitChoice(runState, milestone, resolution.WinningTagId);
+        CloseActive();
+    }
+
     private static void ShowOverlay(RunState runState, int floor, int milestone, List<string> offerFamilyIds)
     {
         NRun? runNode = NRun.Instance;
@@ -117,6 +259,11 @@ public static class ContractSelectionOverlay
         }
 
         CloseActive();
+
+        bool isMultiplayer = runState.Players.Count >= 2;
+        bool isHost = Entry.IsAuthoritativeHost();
+        ulong localNetId = CollectibleSelectionOverlay.ResolveLocalPlayerNetId(runState);
+        string localKey = ContractRunState.PlayerKey(localNetId);
 
         var backdrop = new ColorRect
         {
@@ -129,6 +276,7 @@ public static class ContractSelectionOverlay
         runNode.AddChild(backdrop);
         backdrop.MoveToFront();
         _activeOverlay = backdrop;
+        _activeMilestone = milestone;
 
         var center = new CenterContainer
         {
@@ -159,8 +307,6 @@ public static class ContractSelectionOverlay
         rootBox.AddThemeConstantOverride("separation", 14);
         margin.AddChild(rootBox);
 
-        ContractRunState currentState = Entry.GetOrCreateContractState(runState);
-
         // 頂部戰術標頭
         var headerRow = new HBoxContainer
         {
@@ -181,7 +327,9 @@ public static class ContractSelectionOverlay
 
         var codeTag = new Label
         {
-            Text = $"CONTINGENCY CONTRACT: SPIRE // FLOOR {floor} · PHASE {milestone:00}"
+            Text = isMultiplayer
+                ? $"MULTIPLAYER VOTE // FLOOR {floor} · PHASE {milestone:00} · {(isHost ? "房主（可設定等級）" : "隊友（等待投票）")}"
+                : $"CONTINGENCY CONTRACT: SPIRE // FLOOR {floor} · PHASE {milestone:00}"
         };
         codeTag.AddThemeFontSizeOverride("font_size", 12);
         codeTag.AddThemeColorOverride("font_color", TacticalTheme.CrimsonBright);
@@ -189,7 +337,9 @@ public static class ContractSelectionOverlay
 
         var title = new Label
         {
-            Text = $"危機合約：尖塔行動 · 第 {floor} 層詞條抉擇"
+            Text = isMultiplayer
+                ? $"危機合約：多人詞條投票 · 第 {floor} 層"
+                : $"危機合約：尖塔行動 · 第 {floor} 層詞條抉擇"
         };
         title.AddThemeFontSizeOverride("font_size", 24);
         title.AddThemeColorOverride("font_color", TacticalTheme.GoldBright);
@@ -199,7 +349,6 @@ public static class ContractSelectionOverlay
 
         var subtitle = new Label
         {
-            Text = $"當前危機等級 RISK Lv.{currentState.TotalRiskLevel}   ｜   詞條基礎分 {currentState.BaseContractScore}   ｜   終極協議 {currentState.SignedApexCount}/{ContractCatalog.MaxApexPerRun}",
             HorizontalAlignment = HorizontalAlignment.Center,
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             CustomMinimumSize = new Vector2(920f, 0f)
@@ -216,6 +365,26 @@ public static class ContractSelectionOverlay
         cardsRow.AddThemeConstantOverride("separation", 18);
         rootBox.AddChild(cardsRow);
 
+        var cardRefreshActions = new List<Action>();
+
+        void CastLocalVote(string choiceKey)
+        {
+            if (isHost)
+            {
+                RecordVoteOnHost(runState, localNetId, milestone, choiceKey);
+            }
+            else
+            {
+                // 本機先樂觀顯示高亮，並立刻發送給房主
+                Entry.ContractState.Modify(runState, s =>
+                {
+                    s.PendingVotes[localKey] = choiceKey;
+                });
+                _refreshActiveVisuals?.Invoke();
+                ContractMultiplayerSync.SendVoteToHost(localNetId, milestone, choiceKey);
+            }
+        }
+
         foreach (string familyId in offerFamilyIds)
         {
             if (!ContractCatalog.TryGetFamily(familyId, out ContractFamily family) || family.Tiers.Count == 0)
@@ -223,36 +392,74 @@ public static class ContractSelectionOverlay
                 continue;
             }
 
-            cardsRow.AddChild(BuildFamilyCard(family, chosenDef =>
-            {
-                CommitChoice(runState, milestone, chosenDef.Id);
-                CloseActive();
-            }));
+            (PanelContainer cardNode, Action refreshCard) = BuildFamilyCard(
+                runState,
+                family,
+                isMultiplayer,
+                isHost,
+                localKey,
+                onTierChanged: idx => SetOfferTierOnHost(runState, family.FamilyId, idx),
+                onActionClicked: chosenDef =>
+                {
+                    if (!isMultiplayer)
+                    {
+                        CommitChoice(runState, milestone, chosenDef.Id);
+                        CloseActive();
+                    }
+                    else
+                    {
+                        CastLocalVote(family.FamilyId);
+                    }
+                });
+
+            cardsRow.AddChild(cardNode);
+            cardRefreshActions.Add(refreshCard);
         }
 
-        // 底部跳過按鈕與說明
+        // 底部按鈕列：跳過／棄權投票 ＋（多人房主限定）防掛機立即結算鈕
         var footerRow = new HBoxContainer
         {
             Alignment = BoxContainer.AlignmentMode.Center
         };
+        footerRow.AddThemeConstantOverride("separation", 14);
         rootBox.AddChild(footerRow);
 
         var skipButton = new Button
         {
-            Text = "SKIP // 跳過此次選擇（+0 分）",
             CustomMinimumSize = new Vector2(280f, 40f)
         };
-        TacticalTheme.ApplyButtonStyle(skipButton, TacticalButtonKind.Ghost, 14);
         skipButton.Pressed += () =>
         {
-            CommitChoice(runState, milestone, chosenTagId: null);
-            CloseActive();
+            if (!isMultiplayer)
+            {
+                CommitChoice(runState, milestone, chosenTagId: null);
+                CloseActive();
+            }
+            else
+            {
+                CastLocalVote(ContractVoteEngine.SkipChoice);
+            }
         };
         footerRow.AddChild(skipButton);
 
+        Button? forceResolveBtn = null;
+        if (isMultiplayer && isHost)
+        {
+            forceResolveBtn = new Button
+            {
+                Text = "房主提前依目前票數結算",
+                CustomMinimumSize = new Vector2(230f, 40f)
+            };
+            TacticalTheme.ApplyButtonStyle(forceResolveBtn, TacticalButtonKind.CrimsonPrimary, 13);
+            forceResolveBtn.Pressed += () => FinalizeMultiplayerVoteOnHost(runState, milestone);
+            footerRow.AddChild(forceResolveBtn);
+        }
+
         var noteLabel = new Label
         {
-            Text = "PROTOCOL // 每個詞條家族本局僅可選擇一次並鎖定（不會重複抽出）；怪物初始血量與開場強化於下場戰鬥生效。",
+            Text = isMultiplayer
+                ? "VOTE PROTOCOL // 房主決定各卡片等級（Lv.1~3），全員投票決定採用哪個詞條或不選；票數最高者生效，平手則隨機抽選！"
+                : "PROTOCOL // 每個詞條家族本局僅可選擇一次並鎖定；累計每滿 3 點危機等級即解鎖一次「集成戰略收藏品三選一」！",
             HorizontalAlignment = HorizontalAlignment.Center,
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             CustomMinimumSize = new Vector2(920f, 0f)
@@ -261,19 +468,90 @@ public static class ContractSelectionOverlay
         noteLabel.AddThemeColorOverride("font_color", TacticalTheme.TextMuted);
         rootBox.AddChild(noteLabel);
 
+        void RefreshAll()
+        {
+            if (!GodotObject.IsInstanceValid(backdrop))
+            {
+                return;
+            }
+
+            ContractRunState st = Entry.GetOrCreateContractState(runState);
+            st.Normalize();
+
+            if (!isMultiplayer)
+            {
+                subtitle.Text =
+                    $"當前危機等級 RISK Lv.{st.TotalRiskLevel}   ｜   藏品進度 {st.GetNextCollectibleProgress()}/{CollectibleCatalog.RiskPerCollectible}   ｜   詞條基礎分 {st.BaseContractScore}   ｜   終極協議 {st.SignedApexCount}/{ContractCatalog.MaxApexPerRun}";
+                skipButton.Text = "SKIP // 跳過此次選擇（+0 分）";
+                TacticalTheme.ApplyButtonStyle(skipButton, TacticalButtonKind.Ghost, 14);
+            }
+            else
+            {
+                int totalPlayers = Math.Max(1, runState.Players.Count);
+                int votedCount = ContractVoteEngine.CountValidVotes(offerFamilyIds, st.PendingVotes);
+                int skipVotes = st.PendingVotes.Values.Count(v => string.Equals(v, ContractVoteEngine.SkipChoice, StringComparison.Ordinal));
+                bool localVotedSkip = st.PendingVotes.TryGetValue(localKey, out string? myChoice) &&
+                                      string.Equals(myChoice, ContractVoteEngine.SkipChoice, StringComparison.Ordinal);
+
+                subtitle.Text =
+                    $"投票進度：{votedCount} / {totalPlayers} 人已投   ｜   RISK Lv.{st.TotalRiskLevel}   ｜   藏品進度 {st.GetNextCollectibleProgress()}/{CollectibleCatalog.RiskPerCollectible}   ｜   平手將隨機抽選";
+
+                skipButton.Text = localVotedSkip
+                    ? $"✓ 已投：本輪不簽署（目前 {skipVotes} 票）"
+                    : $"投票：本輪不簽署（目前 {skipVotes} 票）";
+                TacticalTheme.ApplyButtonStyle(
+                    skipButton,
+                    localVotedSkip ? TacticalButtonKind.SupportBlue : TacticalButtonKind.Ghost,
+                    14);
+
+                if (forceResolveBtn != null)
+                {
+                    forceResolveBtn.Text = votedCount > 0
+                        ? $"房主立即結算（已投 {votedCount}/{totalPlayers}）"
+                        : "房主直接跳過本輪";
+                }
+            }
+
+            foreach (Action refresh in cardRefreshActions)
+            {
+                refresh();
+            }
+        }
+
+        _refreshActiveVisuals = RefreshAll;
+        RefreshAll();
         TacticalTheme.AnimateFadeIn(backdrop, 0.20f);
     }
 
-    private static PanelContainer BuildFamilyCard(ContractFamily family, Action<ContractDefinition> onSelected)
+    private static (PanelContainer Card, Action Refresh) BuildFamilyCard(
+        RunState runState,
+        ContractFamily family,
+        bool isMultiplayer,
+        bool isHost,
+        string localKey,
+        Action<int> onTierChanged,
+        Action<ContractDefinition> onActionClicked)
     {
-        int selectedTierIndex = 0;
+        int localSoloTierIndex = 0;
         bool isHovered = false;
 
-        ContractDefinition CurrentTier() => family.Tiers[selectedTierIndex];
+        int ResolveTierIndex()
+        {
+            if (!isMultiplayer)
+            {
+                return Math.Clamp(localSoloTierIndex, 0, family.Tiers.Count - 1);
+            }
+
+            ContractRunState st = Entry.GetOrCreateContractState(runState);
+            int idx = st.PendingOfferTierIndices.TryGetValue(family.FamilyId, out int stored) ? stored : 0;
+            return Math.Clamp(idx, 0, family.Tiers.Count - 1);
+        }
+
+        ContractDefinition CurrentTier() => family.Tiers[ResolveTierIndex()];
 
         var card = new PanelContainer
         {
-            CustomMinimumSize = new Vector2(294f, 386f),
+            CustomMinimumSize = new Vector2(294f, 412f),
             MouseFilter = Control.MouseFilterEnum.Stop
         };
 
@@ -286,12 +564,12 @@ public static class ContractSelectionOverlay
 
         var box = new VBoxContainer
         {
-            CustomMinimumSize = new Vector2(262f, 356f)
+            CustomMinimumSize = new Vector2(262f, 382f)
         };
-        box.AddThemeConstantOverride("separation", 9);
+        box.AddThemeConstantOverride("separation", 8);
         margin.AddChild(box);
 
-        // 頂部：分類標籤 ＋ 可選等級範圍提示（終極協議顯示專屬 APEX 標記）
+        // 頂部：分類標籤 ＋ 可選等級範圍
         var topMetaRow = new HBoxContainer();
         box.AddChild(topMetaRow);
 
@@ -308,7 +586,9 @@ public static class ContractSelectionOverlay
             ? "唯一 Lv.3"
             : (family.Tiers.Count == 1
                 ? $"Lv.{family.Tiers[0].RiskLevel}"
-                : $"Lv.{family.Tiers[0].RiskLevel}~{family.Tiers[^1].RiskLevel}");
+                : (isMultiplayer && !isHost
+                    ? "房主定級"
+                    : $"Lv.{family.Tiers[0].RiskLevel}~{family.Tiers[^1].RiskLevel}"));
         var rangeLabel = new Label
         {
             Text = tierRangeText
@@ -317,7 +597,7 @@ public static class ContractSelectionOverlay
         rangeLabel.AddThemeColorOverride("font_color", family.IsApex ? TacticalTheme.GoldBright : TacticalTheme.Gold);
         topMetaRow.AddChild(rangeLabel);
 
-        // 家族名稱列（含專屬自訂狀態圖示）
+        // 家族名稱列（含專屬圖示）
         var titleRow = new HBoxContainer();
         titleRow.AddThemeConstantOverride("separation", 8);
         box.AddChild(titleRow);
@@ -337,11 +617,10 @@ public static class ContractSelectionOverlay
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        nameLabel.AddThemeFontSizeOverride("font_size", 21);
+        nameLabel.AddThemeFontSizeOverride("font_size", 20);
         nameLabel.AddThemeColorOverride("font_color", TacticalTheme.TextPrimary);
         titleRow.AddChild(nameLabel);
 
-        // 家族一句話摘要
         var summaryLabel = new Label
         {
             Text = family.Summary,
@@ -354,7 +633,7 @@ public static class ContractSelectionOverlay
 
         box.AddChild(TacticalTheme.CreateDivider());
 
-        // 等級切換按鈕列（多等級顯示切換按鈕；唯一 Lv.3 終極協議隱藏多餘切換列）
+        // 等級切換按鈕列（多人模式中僅房主可點擊切換，隊友唯讀同步查看）
         var tierRow = new HBoxContainer
         {
             Visible = family.Tiers.Count > 1
@@ -364,86 +643,140 @@ public static class ContractSelectionOverlay
 
         var tierButtons = new List<Button>(family.Tiers.Count);
 
-        // 風險徽章容器（隨選擇等級即時切換）
-        var badgeHolder = new HBoxContainer();
-        box.AddChild(badgeHolder);
+        // 風險徽章 ＋ 多人得票數徽章列
+        var badgeRow = new HBoxContainer();
+        badgeRow.AddThemeConstantOverride("separation", 6);
+        box.AddChild(badgeRow);
+
+        var badgeHolder = new HBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+        };
+        badgeRow.AddChild(badgeHolder);
+
+        var voteBadge = new Label
+        {
+            Visible = isMultiplayer,
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        voteBadge.AddThemeFontSizeOverride("font_size", 13);
+        voteBadge.AddThemeColorOverride("font_color", TacticalTheme.SupportBlueBright);
+        badgeRow.AddChild(voteBadge);
 
         // 當前等級詳細效果描述
         var descLabel = new Label
         {
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            CustomMinimumSize = new Vector2(262f, 92f),
+            CustomMinimumSize = new Vector2(262f, 84f),
             SizeFlagsVertical = Control.SizeFlags.ExpandFill
         };
         descLabel.AddThemeFontSizeOverride("font_size", 14);
         descLabel.AddThemeColorOverride("font_color", TacticalTheme.TextPrimary);
         box.AddChild(descLabel);
 
-        // 終極協議金色簽署獎勵橫幅容器
+        // 終極協議金色簽署獎勵與詞條翠綠正收益橫幅容器
         var rewardHolder = new VBoxContainer
         {
             CustomMinimumSize = new Vector2(262f, 0f),
             Visible = false
         };
+        rewardHolder.AddThemeConstantOverride("separation", 6);
         box.AddChild(rewardHolder);
 
-        // 確認簽署按鈕
+        // 確認簽署／投票按鈕
         var pickBtn = new Button
         {
             CustomMinimumSize = new Vector2(0f, 40f)
         };
-        pickBtn.Pressed += () => onSelected(CurrentTier());
+        pickBtn.Pressed += () => onActionClicked(CurrentTier());
         box.AddChild(pickBtn);
 
         void RefreshCardVisuals()
         {
-            ContractDefinition tier = CurrentTier();
-            Color accent = TacticalTheme.GetRiskAccent(tier.RiskLevel);
-            card.AddThemeStyleboxOverride("panel", TacticalTheme.CreateContractCardStyle(accent, isHovered));
+            int activeIdx = ResolveTierIndex();
+            ContractDefinition tier = family.Tiers[activeIdx];
 
-            // 更新等級切換鈕高亮
+            int cardVotes = 0;
+            bool localVotedThis = false;
+            if (isMultiplayer)
+            {
+                ContractRunState st = Entry.GetOrCreateContractState(runState);
+                cardVotes = st.PendingVotes.Values.Count(v => string.Equals(v, family.FamilyId, StringComparison.Ordinal));
+                localVotedThis = st.PendingVotes.TryGetValue(localKey, out string? myChoice) &&
+                                 string.Equals(myChoice, family.FamilyId, StringComparison.Ordinal);
+            }
+
+            Color accent = localVotedThis ? TacticalTheme.SupportBlueBright : TacticalTheme.GetRiskAccent(tier.RiskLevel);
+            card.AddThemeStyleboxOverride("panel", TacticalTheme.CreateContractCardStyle(accent, isHovered || localVotedThis));
+
             for (int i = 0; i < tierButtons.Count; i++)
             {
                 ContractDefinition btnTier = family.Tiers[i];
-                bool active = i == selectedTierIndex;
+                bool active = i == activeIdx;
                 TacticalButtonKind btnKind = active
                     ? (btnTier.RiskLevel >= 3 ? TacticalButtonKind.CrimsonPrimary : TacticalButtonKind.GoldPrimary)
                     : TacticalButtonKind.Ghost;
                 TacticalTheme.ApplyButtonStyle(tierButtons[i], btnKind, 13);
+                tierButtons[i].Disabled = isMultiplayer && !isHost;
             }
 
-            // 更新風險徽章
             foreach (Node child in badgeHolder.GetChildren())
             {
                 child.QueueFree();
             }
             badgeHolder.AddChild(TacticalTheme.CreateRiskBadge(tier.RiskLevel, tier.ScorePoints));
 
+            if (isMultiplayer)
+            {
+                voteBadge.Visible = true;
+                voteBadge.Text = cardVotes > 0 ? $"🗳 {cardVotes} 票" : "0 票";
+                voteBadge.AddThemeColorOverride("font_color", cardVotes > 0 ? TacticalTheme.GoldBright : TacticalTheme.TextMuted);
+            }
+
             descLabel.Text = tier.Description;
 
-            // 更新簽署獎勵橫幅
             foreach (Node child in rewardHolder.GetChildren())
             {
                 child.QueueFree();
             }
 
+            bool hasBanner = false;
+            if (!string.IsNullOrWhiteSpace(tier.BenefitSummary))
+            {
+                rewardHolder.AddChild(TacticalTheme.CreateBenefitBanner(tier.BenefitSummary!, 262f));
+                hasBanner = true;
+            }
+
             if (tier.SignupReward is { HasAnyReward: true })
             {
-                rewardHolder.Visible = true;
                 rewardHolder.AddChild(TacticalTheme.CreateRewardBanner(tier.SignupReward, 262f));
+                hasBanner = true;
+            }
+
+            rewardHolder.Visible = hasBanner;
+
+            if (!isMultiplayer)
+            {
+                pickBtn.Text = family.IsApex
+                    ? $"簽署終極協議（+{tier.ScorePoints}）"
+                    : $"簽署 {tier.Name}（+{tier.ScorePoints}）";
+                TacticalTheme.ApplyButtonStyle(
+                    pickBtn,
+                    tier.RiskLevel >= 3 ? TacticalButtonKind.CrimsonPrimary : TacticalButtonKind.GoldPrimary,
+                    14);
             }
             else
             {
-                rewardHolder.Visible = false;
+                pickBtn.Text = localVotedThis
+                    ? $"✓ 已投此詞條（Lv.{tier.RiskLevel} · {cardVotes} 票）"
+                    : $"投票給此詞條（Lv.{tier.RiskLevel}）";
+                TacticalTheme.ApplyButtonStyle(
+                    pickBtn,
+                    localVotedThis
+                        ? TacticalButtonKind.SupportBlue
+                        : (tier.RiskLevel >= 3 ? TacticalButtonKind.CrimsonPrimary : TacticalButtonKind.GoldPrimary),
+                    14);
             }
-
-            pickBtn.Text = family.IsApex
-                ? $"簽署終極協議（+{tier.ScorePoints}）"
-                : $"簽署 {tier.Name}（+{tier.ScorePoints}）";
-            TacticalTheme.ApplyButtonStyle(
-                pickBtn,
-                tier.RiskLevel >= 3 ? TacticalButtonKind.CrimsonPrimary : TacticalButtonKind.GoldPrimary,
-                14);
         }
 
         for (int i = 0; i < family.Tiers.Count; i++)
@@ -458,8 +791,15 @@ public static class ContractSelectionOverlay
             };
             tBtn.Pressed += () =>
             {
-                selectedTierIndex = idx;
-                RefreshCardVisuals();
+                if (!isMultiplayer)
+                {
+                    localSoloTierIndex = idx;
+                    RefreshCardVisuals();
+                }
+                else if (isHost)
+                {
+                    onTierChanged(idx);
+                }
             };
             tierButtons.Add(tBtn);
             tierRow.AddChild(tBtn);
@@ -477,7 +817,7 @@ public static class ContractSelectionOverlay
         };
 
         RefreshCardVisuals();
-        return card;
+        return (card, RefreshCardVisuals);
     }
 
     private static void CommitChoice(RunState runState, int milestone, string? chosenTagId)
@@ -497,6 +837,8 @@ public static class ContractSelectionOverlay
             state.LastProcessedMilestone = Math.Max(state.LastProcessedMilestone, milestone);
             state.PendingMilestone = 0;
             state.PendingOfferFamilyIds.Clear();
+            state.PendingOfferTierIndices.Clear();
+            state.PendingVotes.Clear();
         });
 
         ContractRunState updated = Entry.GetOrCreateContractState(runState);
@@ -512,6 +854,9 @@ public static class ContractSelectionOverlay
 
         DifficultyHudPanel.SetWaitingForHostContract(false);
         DifficultyHudPanel.RefreshActive();
+
+        // 若累計危機等級已達標（每滿 3 點），立即為本機玩家彈出「集成戰略補給：收藏品三選一」！
+        CollectibleSelectionOverlay.CheckAndOpenForLocalPlayer(runState);
 
         Entry.Logger.Info(
             $"[{Entry.ModId}] Milestone {milestone} resolved: chosen={chosenTagId ?? "SKIP"}, " +

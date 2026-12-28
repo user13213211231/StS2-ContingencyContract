@@ -1,0 +1,745 @@
+using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Runs;
+
+namespace ActDifficultyScaler;
+
+public enum CollectibleRarity
+{
+    Common,
+    Rare,
+    Legendary
+}
+
+public enum CollectibleCategory
+{
+    King,
+    Offense,
+    Defense,
+    Economy
+}
+
+/// <summary>
+/// 集成戰略收藏品（仿明日方舟肉鴿）的宣告式數值效果規格。
+/// 每位玩家各自持有獨立清單，多人聯機中各自觸發三選一並互不覆蓋。
+/// </summary>
+public sealed record CollectibleEffectSpec
+{
+    /// <summary>常駐所有攻擊傷害加成比例（例如 0.12 = +12%）。</summary>
+    public decimal AttackBonusFraction { get; init; }
+
+    /// <summary>第 1 回合額外攻擊傷害加成比例。</summary>
+    public decimal FirstTurnAttackBonusFraction { get; init; }
+
+    /// <summary>血量 ≤ 50% 時額外攻擊傷害加成比例（國王的延伸）。</summary>
+    public decimal LowHpAttackBonusFraction { get; init; }
+
+    /// <summary>金酒之杯：每持有 100 金幣提供的攻擊加成比例。</summary>
+    public decimal AttackBonusPer100Gold { get; init; }
+
+    /// <summary>金酒之杯：金幣增傷上限比例（防刷錢溢位）。</summary>
+    public decimal AttackBonusPer100GoldCap { get; init; }
+
+    /// <summary>璀璨悲泣：敵人受到該玩家造成的所有傷害（含非攻擊傷害）額外加成比例。</summary>
+    public decimal AllDamageBonusFraction { get; init; }
+
+    /// <summary>綠葉菜罐頭：打出技能牌後本回合下一次攻擊額外傷害加成比例。</summary>
+    public decimal SkillBoostNextAttackFraction { get; init; }
+
+    /// <summary>裂岩之手：攻擊目前帶有格擋（Block > 0）的敵人時額外傷害比例。</summary>
+    public decimal VsBlockedEnemyAttackBonusFraction { get; init; }
+
+    /// <summary>轟鳴之手：每場戰鬥每打出 3 張攻擊牌獲得的力量層數。</summary>
+    public int StrengthPer3Attacks { get; init; }
+
+    /// <summary>老蒲扇：多人每多 1 名存活隊友（或單人每多 1 種已打牌類型）+10% 攻擊（上限 30%）。</summary>
+    public decimal OldFanDiversityBonusPerStack { get; init; }
+
+    /// <summary>源石環境研究資料：每簽署 1 個危機詞條提供的攻防雙加成比例。</summary>
+    public decimal BonusPerSignedContractFraction { get; init; }
+
+    /// <summary>常駐卡牌格擋加成比例（支柱·援護）。</summary>
+    public decimal BlockBonusFraction { get; init; }
+
+    /// <summary>每場戰鬥開始時獲得的初始護甲（國王的鎧甲）。</summary>
+    public int CombatStartBlock { get; init; }
+
+    /// <summary>每回合開始時獲得的護甲（國王的鎧甲）。</summary>
+    public int TurnStartBlock { get; init; }
+
+    /// <summary>每回合第 1 次透過卡牌獲得格擋時額外附加的格擋（白英花）。</summary>
+    public int FirstBlockPerTurnBonus { get; init; }
+
+    /// <summary>第 1 回合每打出 1 張攻擊牌獲得的護甲（鏽刃·突襲）。</summary>
+    public int FirstTurnAttackGrantBlock { get; init; }
+
+    /// <summary>騎士戒律：回合結束時每 1 點剩餘未用能量轉化的護甲。</summary>
+    public int UnspentEnergyToBlock { get; init; }
+
+    /// <summary>國王的護戒：受到破甲傷害時（每回合限 1 次）立即獲得護甲並使攻擊者虛弱。</summary>
+    public int GuardRingBlock { get; init; }
+    public int GuardRingWeak { get; init; }
+
+    /// <summary>文明的存續：開戰時賦予全場敵人易傷與虛弱層數。</summary>
+    public int CombatStartEnemyVulnerable { get; init; }
+    public int CombatStartEnemyWeak { get; init; }
+
+    /// <summary>每回合基礎能量上限加成（國王的延伸）。</summary>
+    public int MaxEnergyBonus { get; init; }
+
+    /// <summary>每場戰鬥第 1 回合額外能量（支援補給站）。</summary>
+    public int FirstTurnEnergyBonus { get; init; }
+
+    /// <summary>第 1 回合額外抽牌（國王的新槍）。</summary>
+    public int FirstTurnDrawBonus { get; init; }
+
+    /// <summary>第 1 與第 2 回合額外抽牌（純白舞鞋）。</summary>
+    public int EarlyTwoTurnsDrawBonus { get; init; }
+
+    /// <summary>洗牌時獲得護甲（純白舞鞋）。</summary>
+    public int ShuffleGrantBlock { get; init; }
+
+    /// <summary>商店折扣倍率（例如 0.65 代表全面 -35%，鏽蝕的鐵鎚）。</summary>
+    public decimal ShopPriceMultiplier { get; init; } = 1m;
+
+    /// <summary>戰鬥金幣掉落倍率（例如 1.25 代表 +25%，古舊鑄幣）。</summary>
+    public decimal GoldGainMultiplier { get; init; } = 1m;
+
+    /// <summary>所有治療效果倍率（例如 1.35 代表 +35%，醫者仁心）。</summary>
+    public decimal HealMultiplier { get; init; } = 1m;
+
+    /// <summary>營火（休息處）額外回復倍率（例如 1.30 代表 +30%，荒地茶壺）。</summary>
+    public decimal RestSiteHealMultiplier { get; init; } = 1m;
+
+    /// <summary>每場戰鬥勝利後回復的生命值（生還者合約 / 醫者仁心）。</summary>
+    public int VictoryHeal { get; init; }
+
+    /// <summary>每場戰鬥勝利後額外獲得的金幣（生還者合約）。</summary>
+    public int VictoryGold { get; init; }
+}
+
+public sealed record CollectibleDefinition(
+    string Id,
+    string Name,
+    CollectibleRarity Rarity,
+    CollectibleCategory Category,
+    string Lore,
+    string Description,
+    CollectibleEffectSpec Effects,
+    ContractSignupReward? ImmediateReward = null)
+{
+    public bool IsKingPiece => Category == CollectibleCategory.King;
+}
+
+/// <summary>
+/// 單一玩家持有收藏品後的聚合效果快照（純計算，供戰鬥邏輯與自動化模擬器共用）。
+/// </summary>
+public sealed class CollectibleAggregate
+{
+    public int OwnedCount { get; init; }
+    public int KingPieceCount { get; init; }
+    public bool HasKingSetBonus => KingPieceCount >= CollectibleCatalog.KingSetThreshold;
+
+    public decimal AttackBonusFraction { get; init; }
+    public decimal FirstTurnAttackBonusFraction { get; init; }
+    public decimal LowHpAttackBonusFraction { get; init; }
+    public decimal AttackBonusPer100Gold { get; init; }
+    public decimal AttackBonusPer100GoldCap { get; init; }
+    public decimal AllDamageBonusFraction { get; init; }
+    public decimal SkillBoostNextAttackFraction { get; init; }
+    public decimal VsBlockedEnemyAttackBonusFraction { get; init; }
+    public int StrengthPer3Attacks { get; init; }
+    public decimal OldFanDiversityBonusPerStack { get; init; }
+    public decimal BonusPerSignedContractFraction { get; init; }
+
+    public decimal BlockBonusFraction { get; init; }
+    public int CombatStartBlock { get; init; }
+    public int TurnStartBlock { get; init; }
+    public int FirstBlockPerTurnBonus { get; init; }
+    public int FirstTurnAttackGrantBlock { get; init; }
+    public int UnspentEnergyToBlock { get; init; }
+    public int GuardRingBlock { get; init; }
+    public int GuardRingWeak { get; init; }
+
+    public int CombatStartEnemyVulnerable { get; init; }
+    public int CombatStartEnemyWeak { get; init; }
+
+    public int MaxEnergyBonus { get; init; }
+    public int FirstTurnEnergyBonus { get; init; }
+    public int FirstTurnDrawBonus { get; init; }
+    public int EarlyTwoTurnsDrawBonus { get; init; }
+    public int ShuffleGrantBlock { get; init; }
+
+    public decimal ShopPriceMultiplier { get; init; } = 1m;
+    public decimal GoldGainMultiplier { get; init; } = 1m;
+    public decimal HealMultiplier { get; init; } = 1m;
+    public decimal RestSiteHealMultiplier { get; init; } = 1m;
+    public int VictoryHeal { get; init; }
+    public int VictoryGold { get; init; }
+
+    /// <summary>國王套裝（集齊 ≥2 件）：額外每回合 +1 基礎能量上限、全攻擊 +10%。</summary>
+    public int EffectiveMaxEnergyBonus => MaxEnergyBonus + (HasKingSetBonus ? 1 : 0);
+
+    public decimal CalculateGoldAttackBonus(int currentGold)
+    {
+        if (AttackBonusPer100Gold <= 0m || currentGold < 100)
+        {
+            return 0m;
+        }
+
+        int stacks = currentGold / 100;
+        decimal raw = stacks * AttackBonusPer100Gold;
+        return AttackBonusPer100GoldCap > 0m ? Math.Min(raw, AttackBonusPer100GoldCap) : raw;
+    }
+
+    public decimal CalculateAttackMultiplier(
+        int roundNumber,
+        int currentHp,
+        int maxHp,
+        int currentGold,
+        int signedContractCount,
+        bool targetHasBlock,
+        bool skillBoostReady,
+        int oldFanStacks)
+    {
+        decimal bonus = AttackBonusFraction;
+
+        if (HasKingSetBonus)
+        {
+            bonus += 0.10m;
+        }
+
+        if (roundNumber == 1)
+        {
+            bonus += FirstTurnAttackBonusFraction;
+        }
+
+        if (maxHp > 0 && currentHp * 2 <= maxHp)
+        {
+            bonus += LowHpAttackBonusFraction;
+        }
+
+        bonus += CalculateGoldAttackBonus(currentGold);
+
+        if (signedContractCount > 0 && BonusPerSignedContractFraction > 0m)
+        {
+            bonus += Math.Min(0.45m, signedContractCount * BonusPerSignedContractFraction);
+        }
+
+        if (targetHasBlock)
+        {
+            bonus += VsBlockedEnemyAttackBonusFraction;
+        }
+
+        if (skillBoostReady)
+        {
+            bonus += SkillBoostNextAttackFraction;
+        }
+
+        if (OldFanDiversityBonusPerStack > 0m && oldFanStacks > 0)
+        {
+            bonus += Math.Min(0.30m, oldFanStacks * OldFanDiversityBonusPerStack);
+        }
+
+        return Math.Max(1m, 1m + bonus);
+    }
+
+    public decimal CalculateBlockMultiplier(int signedContractCount)
+    {
+        decimal bonus = BlockBonusFraction;
+        if (signedContractCount > 0 && BonusPerSignedContractFraction > 0m)
+        {
+            bonus += Math.Min(0.45m, signedContractCount * BonusPerSignedContractFraction);
+        }
+
+        return Math.Max(1m, 1m + bonus);
+    }
+}
+
+/// <summary>
+/// 24 件致敬《明日方舟》集成戰略（肉鴿）的經典收藏品目錄。
+/// 每累計 3 點危機等級觸發一次「集成戰略補給：收藏品三選一」。
+/// </summary>
+public static class CollectibleCatalog
+{
+    public const int RiskPerCollectible = 3;
+    public const int KingSetThreshold = 2;
+
+    public static readonly IReadOnlyList<CollectibleDefinition> All =
+    [
+        // === 👑 國王套裝（4 件；集齊 ≥2 件解鎖【王者威儀】：每回合能量 +1、攻擊 +10%） ===
+        new(
+            "king_new_lance",
+            "國王的新槍",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.King,
+            "「它曾屬於一位不願低頭的君王，只在破曉第一擊時展現鋒芒。」",
+            "每場戰鬥第 1 回合攻擊傷害 +40%，且額外抽 2 張牌。【國王套裝：集齊 ≥2 件額外每回合能量 +1、攻擊 +10%】",
+            new() { FirstTurnAttackBonusFraction = 0.40m, FirstTurnDrawBonus = 2 }),
+        new(
+            "king_armor",
+            "國王的鎧甲",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.King,
+            "「沉重得幾乎壓垮肩骨，卻也替持甲者擋下了一整個時代的箭雨。」",
+            "每場戰鬥開始獲得 20 點護甲，且每回合開始額外獲得 6 點護甲。【國王套裝：集齊 ≥2 件額外每回合能量 +1、攻擊 +10%】",
+            new() { CombatStartBlock = 20, TurnStartBlock = 6 }),
+        new(
+            "king_extension",
+            "國王的延伸",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.King,
+            "「當王權陷入絕境，殘破的旗幟反而燃起最熾烈的反擊。」",
+            "每回合基礎能量上限 +1；生命值 ≤ 50% 時所有攻擊傷害額外 +25%。【國王套裝：集齊 ≥2 件額外每回合能量 +1、攻擊 +10%】",
+            new() { MaxEnergyBonus = 1, LowHpAttackBonusFraction = 0.25m }),
+        new(
+            "king_guard_ring",
+            "「國王的護戒」",
+            CollectibleRarity.Rare,
+            CollectibleCategory.King,
+            "「最後一道防線破碎之際，戒環會代為承受餘波。」",
+            "每回合首次受到敵方破甲傷害時，立刻獲得 10 點護甲並對攻擊者施加 2 層虛弱。【國王套裝：集齊 ≥2 件額外每回合能量 +1、攻擊 +10%】",
+            new() { GuardRingBlock = 10, GuardRingWeak = 2 }),
+
+        // === 🏆 超稀有傳說藏品（5 件） ===
+        new(
+            "golden_chalice",
+            "金酒之杯",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.Offense,
+            "「聖人、騎士、虔信之徒，無人不為之瘋狂。老天啊，連杯子本身都是純金的！」",
+            "每持有 100 金幣，所有攻擊傷害 +10%（最高疊加至 +60%）。",
+            new() { AttackBonusPer100Gold = 0.10m, AttackBonusPer100GoldCap = 0.60m }),
+        new(
+            "civilight_eterna",
+            "文明的存續",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.Offense,
+            "「漆黑的王冠靜靜懸浮，承載著無數先行者未竟的薪火。」",
+            "每場戰鬥開始對全場敵人施加 2 層易傷與 2 層虛弱，且自身所有攻擊傷害 +15%。",
+            new() { CombatStartEnemyVulnerable = 2, CombatStartEnemyWeak = 2, AttackBonusFraction = 0.15m }),
+        new(
+            "radiant_lament",
+            "「璀璨悲泣」",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.Offense,
+            "「他的血液仍在流淌，他從不曾真正離開這裡。」",
+            "你對敵人造成的所有傷害（包含攻擊、能力與非攻擊傷害）額外 +20%。",
+            new() { AllDamageBonusFraction = 0.20m }),
+        new(
+            "rusted_hammer",
+            "鏽蝕的鐵鎚",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.Economy,
+            "「詭意行商看到這柄老鐵鎚時，臉上的笑容僵了一瞬，默默把標價劃掉三分之一。」",
+            "商店內所有商品價格 -35%（可有效抵消物價膨脹類危機詞條）。",
+            new() { ShopPriceMultiplier = 0.65m }),
+        new(
+            "survivor_contract",
+            "生還者合約",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.Economy,
+            "「只要還活著走出這間戰場，就一定有下一份籌碼。」",
+            "立刻獲得最大生命 +15；之後每場戰鬥勝利回復 8 HP 並額外獲得 20 金幣。",
+            new() { VictoryHeal = 8, VictoryGold = 20 },
+            new ContractSignupReward { MaxHpBonus = 15 }),
+
+        // === ⚔️ 經典輸出與手感藏品（6 件） ===
+        new(
+            "canned_greens",
+            "綠葉菜罐頭",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Offense,
+            "「雖然口感一言難盡，但開罐瞬間臂力確實暴漲了一截。」",
+            "每打出 1 張技能牌後，本回合內你的下一次攻擊傷害 +35%。",
+            new() { SkillBoostNextAttackFraction = 0.35m }),
+        new(
+            "hand_of_crushing",
+            "裂岩之手",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Offense,
+            "「再厚重的裝甲，在這雙鐵拳面前都只是待碎的脆殼。」",
+            "對目前帶有護甲（Block > 0）的敵人造成攻擊傷害時，傷害額外 +30%（破盾利器）。",
+            new() { VsBlockedEnemyAttackBonusFraction = 0.30m }),
+        new(
+            "hand_of_rumble",
+            "轟鳴之手",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Offense,
+            "「連綿不斷的砲火會讓每一次後續打擊都更具毀滅性。」",
+            "每場戰鬥中每打出 3 張攻擊牌，立刻獲得 +2 力量（可重複疊加）。",
+            new() { StrengthPer3Attacks = 2 }),
+        new(
+            "old_palm_fan",
+            "老蒲扇",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Offense,
+            "「大炎老天師隨手一揮蒲扇，漫天陰雨便雲開霧散。」",
+            "多人時每有 1 名存活隊友（單人時每打出 1 種不同牌型），攻擊傷害 +10%（最高 +30%）。",
+            new() { OldFanDiversityBonusPerStack = 0.10m }),
+        new(
+            "broken_halberd",
+            "折戟·鋒刃",
+            CollectibleRarity.Common,
+            CollectibleCategory.Offense,
+            "「斷裂的長戟依然保有令敵膽寒的銳利。」",
+            "你的所有攻擊傷害常駐 +12%。",
+            new() { AttackBonusFraction = 0.12m }),
+        new(
+            "rusted_blade",
+            "鏽刃·突襲",
+            CollectibleRarity.Common,
+            CollectibleCategory.Offense,
+            "「先手出擊，就是最好的防禦。」",
+            "每場戰鬥第 1 回合每打出 1 張攻擊牌，立刻獲得 4 點護甲。",
+            new() { FirstTurnAttackGrantBlock = 4 }),
+
+        // === 🛡️ 防禦、節奏與輔助藏品（5 件） ===
+        new(
+            "pillar_aegis",
+            "支柱·援護",
+            CollectibleRarity.Common,
+            CollectibleCategory.Defense,
+            "「穩固的防線讓整支小隊得以安心輸出。」",
+            "你的所有卡牌格擋效果常駐 +15%。",
+            new() { BlockBonusFraction = 0.15m }),
+        new(
+            "knight_precepts",
+            "騎士戒律",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Defense,
+            "「克制與紀律，會在回合落幕時化作最可靠的壁壘。」",
+            "每回合結束時，每剩餘 1 點未使用能量自動轉化為 7 點護甲。",
+            new() { UnspentEnergyToBlock = 7 }),
+        new(
+            "white_flower",
+            "白英花",
+            CollectibleRarity.Common,
+            CollectibleCategory.Defense,
+            "「在荒蕪戰場綻放的一朵小白花，微弱卻堅韌。」",
+            "每回合第 1 次透過卡牌獲得格擋時，額外再獲得 +5 點格擋。",
+            new() { FirstBlockPerTurnBonus = 5 }),
+        new(
+            "healers_grace",
+            "醫者仁心",
+            CollectibleRarity.Common,
+            CollectibleCategory.Defense,
+            "「任何傷痛都不該被輕忽，哪怕只是戰火間隙的片刻喘息。」",
+            "你的所有治療效果 +35%，且每場戰鬥勝利額外回復 5 HP。",
+            new() { HealMultiplier = 1.35m, VictoryHeal = 5 }),
+        new(
+            "pure_white_shoes",
+            "純白舞鞋",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Defense,
+            "「在槍林彈雨之間踏出優雅的舞步。」",
+            "每場戰鬥第 1、2 回合各額外抽 1 張牌，且每次洗牌時立刻獲得 6 點護甲。",
+            new() { EarlyTwoTurnsDrawBonus = 1, ShuffleGrantBlock = 6 }),
+
+        // === 💰 經濟與危機聯動藏品（4 件） ===
+        new(
+            "ancient_coin",
+            "古舊鑄幣",
+            CollectibleRarity.Common,
+            CollectibleCategory.Economy,
+            "「刻著失落城邦徽記的沉重錢幣，行商們總是樂意收購。」",
+            "立刻獲得 120 金幣，且之後所有戰鬥金幣掉落額外 +25%。",
+            new() { GoldGainMultiplier = 1.25m },
+            new ContractSignupReward { Gold = 120 }),
+        new(
+            "supply_station",
+            "支援補給站",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Economy,
+            "「前線最可靠的後勤據點，開局即刻彈藥上膛。」",
+            "立刻隨機升級 2 張牌，且每場戰鬥第 1 回合額外獲得 +1 點能量。",
+            new() { FirstTurnEnergyBonus = 1 },
+            new ContractSignupReward { RandomUpgrades = 2 }),
+        new(
+            "originium_research",
+            "源石環境研究資料",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Economy,
+            "「越是深入了解這片高危戰場，就越能將危機化作自己的武器。」",
+            "本局每簽署 1 個危機詞條（含已簽與後續新簽），你的攻擊與格擋各 +3%（最高 +45%）。",
+            new() { BonusPerSignedContractFraction = 0.03m }),
+        new(
+            "wasteland_kettle",
+            "荒地茶壺",
+            CollectibleRarity.Common,
+            CollectibleCategory.Economy,
+            "「荒野旅人最珍惜的一口熱茶，足以撫平連日征戰的疲憊。」",
+            "立刻回復 15% 最大生命，且在營火（休息處）的回血量額外 +30%。",
+            new() { RestSiteHealMultiplier = 1.30m },
+            new ContractSignupReward { HealPercent = 0.15m })
+    ];
+
+    private static readonly Dictionary<string, CollectibleDefinition> ById =
+        All.ToDictionary(c => c.Id, StringComparer.Ordinal);
+
+    public static bool TryGet(string id, out CollectibleDefinition definition) =>
+        ById.TryGetValue(id, out definition!);
+
+    public static CollectibleAggregate Aggregate(IEnumerable<string>? ownedIds)
+    {
+        if (ownedIds == null)
+        {
+            return new CollectibleAggregate();
+        }
+
+        int ownedCount = 0;
+        int kingCount = 0;
+        decimal atk = 0m, firstTurnAtk = 0m, lowHpAtk = 0m, goldAtk = 0m, goldAtkCap = 0m;
+        decimal allDmg = 0m, skillBoost = 0m, vsBlock = 0m, oldFan = 0m, perContract = 0m;
+        decimal blk = 0m, shopMult = 1m, goldMult = 1m, healMult = 1m, restMult = 1m;
+        int strPer3 = 0, startBlk = 0, turnBlk = 0, firstBlk = 0, firstAtkBlk = 0;
+        int unspentToBlk = 0, ringBlk = 0, ringWeak = 0, startVuln = 0, startWeak = 0;
+        int maxEnergy = 0, firstEnergy = 0, firstDraw = 0, earlyDraw = 0, shuffleBlk = 0;
+        int vicHeal = 0, vicGold = 0;
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string id in ownedIds)
+        {
+            if (!seen.Add(id) || !TryGet(id, out CollectibleDefinition def))
+            {
+                continue;
+            }
+
+            ownedCount++;
+            if (def.IsKingPiece) kingCount++;
+
+            CollectibleEffectSpec e = def.Effects;
+            atk += e.AttackBonusFraction;
+            firstTurnAtk += e.FirstTurnAttackBonusFraction;
+            lowHpAtk += e.LowHpAttackBonusFraction;
+            goldAtk += e.AttackBonusPer100Gold;
+            goldAtkCap += e.AttackBonusPer100GoldCap;
+            allDmg += e.AllDamageBonusFraction;
+            skillBoost += e.SkillBoostNextAttackFraction;
+            vsBlock += e.VsBlockedEnemyAttackBonusFraction;
+            strPer3 += e.StrengthPer3Attacks;
+            oldFan += e.OldFanDiversityBonusPerStack;
+            perContract += e.BonusPerSignedContractFraction;
+
+            blk += e.BlockBonusFraction;
+            startBlk += e.CombatStartBlock;
+            turnBlk += e.TurnStartBlock;
+            firstBlk += e.FirstBlockPerTurnBonus;
+            firstAtkBlk += e.FirstTurnAttackGrantBlock;
+            unspentToBlk += e.UnspentEnergyToBlock;
+            ringBlk += e.GuardRingBlock;
+            ringWeak += e.GuardRingWeak;
+
+            startVuln += e.CombatStartEnemyVulnerable;
+            startWeak += e.CombatStartEnemyWeak;
+
+            maxEnergy += e.MaxEnergyBonus;
+            firstEnergy += e.FirstTurnEnergyBonus;
+            firstDraw += e.FirstTurnDrawBonus;
+            earlyDraw += e.EarlyTwoTurnsDrawBonus;
+            shuffleBlk += e.ShuffleGrantBlock;
+
+            shopMult *= e.ShopPriceMultiplier;
+            goldMult *= e.GoldGainMultiplier;
+            healMult *= e.HealMultiplier;
+            restMult *= e.RestSiteHealMultiplier;
+            vicHeal += e.VictoryHeal;
+            vicGold += e.VictoryGold;
+        }
+
+        return new CollectibleAggregate
+        {
+            OwnedCount = ownedCount,
+            KingPieceCount = kingCount,
+            AttackBonusFraction = atk,
+            FirstTurnAttackBonusFraction = firstTurnAtk,
+            LowHpAttackBonusFraction = lowHpAtk,
+            AttackBonusPer100Gold = goldAtk,
+            AttackBonusPer100GoldCap = goldAtkCap,
+            AllDamageBonusFraction = allDmg,
+            SkillBoostNextAttackFraction = skillBoost,
+            VsBlockedEnemyAttackBonusFraction = vsBlock,
+            StrengthPer3Attacks = strPer3,
+            OldFanDiversityBonusPerStack = oldFan,
+            BonusPerSignedContractFraction = perContract,
+            BlockBonusFraction = blk,
+            CombatStartBlock = startBlk,
+            TurnStartBlock = turnBlk,
+            FirstBlockPerTurnBonus = firstBlk,
+            FirstTurnAttackGrantBlock = firstAtkBlk,
+            UnspentEnergyToBlock = unspentToBlk,
+            GuardRingBlock = ringBlk,
+            GuardRingWeak = ringWeak,
+            CombatStartEnemyVulnerable = startVuln,
+            CombatStartEnemyWeak = startWeak,
+            MaxEnergyBonus = maxEnergy,
+            FirstTurnEnergyBonus = firstEnergy,
+            FirstTurnDrawBonus = firstDraw,
+            EarlyTwoTurnsDrawBonus = earlyDraw,
+            ShuffleGrantBlock = shuffleBlk,
+            ShopPriceMultiplier = shopMult,
+            GoldGainMultiplier = goldMult,
+            HealMultiplier = healMult,
+            RestSiteHealMultiplier = restMult,
+            VictoryHeal = vicHeal,
+            VictoryGold = vicGold
+        };
+    }
+
+    /// <summary>
+    /// 為單一玩家抽出不重複的收藏品候選（預設 3 選 1）。
+    /// 依稀有度加權（普通 48% / 稀有 34% / 傳說 18%），若已持有 1 件國王套則略微提高剩餘國王件權重。
+    /// </summary>
+    public static List<string> RollOffers(IReadOnlyCollection<string> ownedIds, Random rng, int count = 3)
+    {
+        var ownedSet = new HashSet<string>(ownedIds ?? [], StringComparer.Ordinal);
+        bool hasOneKing = ownedSet.Any(id => TryGet(id, out CollectibleDefinition d) && d.IsKingPiece);
+
+        var pool = All.Where(c => !ownedSet.Contains(c.Id)).ToList();
+        var chosen = new List<CollectibleDefinition>(count);
+
+        while (chosen.Count < count && pool.Count > 0)
+        {
+            int totalWeight = 0;
+            foreach (CollectibleDefinition item in pool)
+            {
+                totalWeight += GetWeight(item, hasOneKing);
+            }
+
+            int roll = rng.Next(totalWeight);
+            int acc = 0;
+            CollectibleDefinition picked = pool[^1];
+            foreach (CollectibleDefinition item in pool)
+            {
+                acc += GetWeight(item, hasOneKing);
+                if (roll < acc)
+                {
+                    picked = item;
+                    break;
+                }
+            }
+
+            chosen.Add(picked);
+            pool.Remove(picked);
+        }
+
+        // 高稀有度排右側，視覺上更有開箱壓軸感
+        return chosen
+            .OrderBy(c => c.Rarity)
+            .Select(c => c.Id)
+            .ToList();
+    }
+
+    private static int GetWeight(CollectibleDefinition item, bool hasOneKing)
+    {
+        int w = item.Rarity switch
+        {
+            CollectibleRarity.Common => 48,
+            CollectibleRarity.Rare => 34,
+            CollectibleRarity.Legendary => 18,
+            _ => 30
+        };
+
+        if (hasOneKing && item.IsKingPiece)
+        {
+            w += 18;
+        }
+
+        return w;
+    }
+
+    public static string GetRarityLabel(CollectibleRarity rarity) => rarity switch
+    {
+        CollectibleRarity.Common => "普通藏品",
+        CollectibleRarity.Rare => "稀有藏品",
+        CollectibleRarity.Legendary => "傳說藏品",
+        _ => "藏品"
+    };
+
+    public static string GetCategoryLabel(CollectibleCategory category) => category switch
+    {
+        CollectibleCategory.King => "國王套裝",
+        CollectibleCategory.Offense => "進攻輸出",
+        CollectibleCategory.Defense => "防禦輔助",
+        CollectibleCategory.Economy => "經濟營運",
+        _ => "藏品"
+    };
+}
+
+/// <summary>
+/// 針對領取收藏品的單一玩家確定性發放即時獎勵（古舊鑄幣、生還者合約、支援補給站、荒地茶壺）。
+/// 發放期間暫時免除財政緊縮／醫療封鎖的扣減，確保全額到手。
+/// </summary>
+internal static class CollectibleRewardExecutor
+{
+    public static void GrantImmediateForPlayerFireAndForget(RunState runState, ulong playerNetId, CollectibleDefinition def, int pickIndex)
+    {
+        if (def.ImmediateReward is not { HasAnyReward: true })
+        {
+            return;
+        }
+
+        _ = GrantImmediateForPlayerAsync(runState, playerNetId, def, pickIndex);
+    }
+
+    private static async Task GrantImmediateForPlayerAsync(RunState runState, ulong playerNetId, CollectibleDefinition def, int pickIndex)
+    {
+        ContractSignupReward reward = def.ImmediateReward!;
+        Player? player = runState.Players.FirstOrDefault(p => p.NetId == playerNetId);
+        if (player == null)
+        {
+            return;
+        }
+
+        ContractRewardExecutor.IsGrantingReward = true;
+        try
+        {
+            int seed = HashCode.Combine(runState.Rng.StringSeed, "collectible_reward", def.Id, pickIndex, player.NetId);
+            var rng = new Random(seed);
+
+            if (reward.MaxHpBonus > 0)
+            {
+                await CreatureCmd.GainMaxHp(player.Creature, reward.MaxHpBonus);
+            }
+
+            if (reward.Gold > 0)
+            {
+                await PlayerCmd.GainGold(reward.Gold, player);
+            }
+
+            if (reward.HealPercent > 0m && player.Creature.IsAlive)
+            {
+                decimal healAmount = Math.Max(1m, DifficultyMath.RoundAwayFromZero(player.Creature.MaxHp * reward.HealPercent));
+                await CreatureCmd.Heal(player.Creature, healAmount);
+            }
+
+            if (reward.RandomUpgrades > 0)
+            {
+                var upgradable = player.Deck.Cards
+                    .Where(c => c.IsUpgradable)
+                    .OrderBy(c => c.Id.ToString(), StringComparer.Ordinal)
+                    .ToList();
+
+                int count = Math.Min(reward.RandomUpgrades, upgradable.Count);
+                for (int i = 0; i < count; i++)
+                {
+                    int idx = rng.Next(upgradable.Count);
+                    CardModel card = upgradable[idx];
+                    upgradable.RemoveAt(idx);
+                    CardCmd.Upgrade(card);
+                }
+            }
+
+            Entry.Logger.Info($"[{Entry.ModId}] Granted collectible reward '{def.Id}' to player {playerNetId}: {reward.FormatSummary()}");
+        }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] Failed to grant collectible reward '{def.Id}': {ex.Message}");
+        }
+        finally
+        {
+            ContractRewardExecutor.IsGrantingReward = false;
+        }
+    }
+}

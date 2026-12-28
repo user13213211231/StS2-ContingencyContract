@@ -200,7 +200,7 @@ internal static class CreatureHealPatch
             return;
         }
 
-        if (creature == null || creature.Side != CombatSide.Player || amount <= 0m)
+        if (creature == null || !creature.IsPlayer || creature.IsPet || amount <= 0m)
         {
             return;
         }
@@ -214,13 +214,23 @@ internal static class CreatureHealPatch
         IRunState? runState = creature.CombatState.RunState;
         if (runState == null ||
             !Entry.TryGetContractState(runState, out ContractRunState? contracts) ||
-            contracts == null ||
-            contracts.HealMultiplier == 1m)
+            contracts == null)
         {
             return;
         }
 
-        amount = Math.Max(1m, DifficultyMath.RoundAwayFromZero(amount * contracts.HealMultiplier));
+        decimal mult = contracts.HealMultiplier;
+        if (creature.Player != null)
+        {
+            mult *= contracts.GetPlayerCollectibles(creature.Player.NetId).HealMultiplier;
+        }
+
+        if (mult == 1m)
+        {
+            return;
+        }
+
+        amount = Math.Max(1m, DifficultyMath.RoundAwayFromZero(amount * mult));
     }
 
     private static void Postfix(Creature creature)

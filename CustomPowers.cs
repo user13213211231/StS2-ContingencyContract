@@ -1499,7 +1499,7 @@ public sealed class PiercingBoltsPower : ModPowerTemplate
             return;
         }
 
-        if (target.Side != CombatSide.Player || result.BlockedDamage <= 0)
+        if (!target.IsPlayer || target.IsPet || result.BlockedDamage <= 0)
         {
             return;
         }
@@ -1557,7 +1557,7 @@ internal static class TeammateBlockTransferPatch
 {
     private static void Prefix(ref Creature creature, decimal amount)
     {
-        if (creature == null || creature.Side != CombatSide.Player || !creature.IsAlive || amount <= 0m)
+        if (creature == null || !creature.IsPlayer || creature.IsPet || !creature.IsAlive || amount <= 0m)
         {
             return;
         }
