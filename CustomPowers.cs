@@ -34,7 +34,18 @@ internal static class TacticalAssetLoader
         Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? AppContext.BaseDirectory;
 
     public static string AssetsDirectory => Path.Combine(ModDirectory, "assets");
+    public static string CollectiblesAssetsDirectory => Path.Combine(AssetsDirectory, "collectibles");
     public static string LocalizationDirectory => Path.Combine(ModDirectory, "localization");
+
+    public static Texture2D? LoadCollectibleTexture(string collectibleId)
+    {
+        if (string.IsNullOrWhiteSpace(collectibleId))
+        {
+            return null;
+        }
+
+        return LoadTexture(Path.Combine("collectibles", $"{collectibleId}.png"));
+    }
 
     public static Texture2D? LoadTexture(string fileName)
     {
@@ -127,6 +138,17 @@ internal static class TacticalAssetLoader
 
         ExternalAssetOverrideRegistry.RegisterPowerIconTextureProvider(Entry.ModId, ResolvePowerIcon);
         ExternalAssetOverrideRegistry.RegisterPowerBigIconTextureProvider(Entry.ModId, ResolvePowerIcon);
+
+        // 24 件集成戰略收藏品原生遺物：優先載入明日方舟官方藏品 PNG 貼圖（assets/collectibles/<id>.png），
+        // 若檔案缺漏則自動回退至 CollectibleRelicBase.AssetProfile 的原版遺物圖示。
+        Texture2D? ResolveCollectibleRelicIcon(RelicModel relic) =>
+            relic is CollectibleRelicBase col
+                ? LoadCollectibleTexture(col.CollectibleId)
+                : null;
+
+        ExternalAssetOverrideRegistry.RegisterRelicIconTextureProvider(Entry.ModId, ResolveCollectibleRelicIcon);
+        ExternalAssetOverrideRegistry.RegisterRelicIconOutlineTextureProvider(Entry.ModId, ResolveCollectibleRelicIcon);
+        ExternalAssetOverrideRegistry.RegisterRelicBigIconTextureProvider(Entry.ModId, ResolveCollectibleRelicIcon);
     }
 }
 

@@ -18,7 +18,8 @@ namespace ActDifficultyScaler;
 /// 集成戰略收藏品原生遺物基底：
 /// - 註冊於 EventRelicPool 且 IsAllowedInShops / IsAllowedInternal / IsAllowedAtNeow 全為 false，
 ///   確保絕不會污染原版商店、寶箱、事件或隨機遺物掉落池，僅透過「集成戰略補給：收藏品三選一」專屬頒發。
-/// - 直接借用《殺戮尖塔 2》原版官方遺物高解析貼圖、輪廓與大圖。
+/// - 貼圖透過 RitsuLib ExternalAssetOverrideRegistry 優先載入明日方舟集成戰略官方藏品 PNG
+///   （assets/collectibles/&lt;collectible_id&gt;.png），若檔案不存在則安全回退至下方原版遺物圖示。
 /// - 實際戰鬥／經濟數值邏輯仍統一由 ContractRunState.PlayerCollectibles 與 DifficultyCombatModel 驅動，
 ///   與原生遺物列完美連動且保持多人聯機 100% 同步。
 /// </summary>

@@ -541,8 +541,22 @@ public static class ContractCodexOverlay
         card.AddChild(box);
 
         var topRow = new HBoxContainer();
-        topRow.AddThemeConstantOverride("separation", 8);
+        topRow.AddThemeConstantOverride("separation", 10);
         box.AddChild(topRow);
+
+        Texture2D? colIcon = TacticalAssetLoader.LoadCollectibleTexture(col.Id);
+        if (colIcon != null)
+        {
+            var iconRect = new TextureRect
+            {
+                Texture = colIcon,
+                CustomMinimumSize = new Vector2(36f, 36f),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                MouseFilter = Control.MouseFilterEnum.Ignore
+            };
+            topRow.AddChild(iconRect);
+        }
 
         var nameLbl = new Label { Text = col.Name };
         nameLbl.AddThemeFontSizeOverride("font_size", 17);

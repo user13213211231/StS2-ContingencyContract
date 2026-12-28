@@ -69,6 +69,30 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
     }
 
     [Fact]
+    public void AllCollectibles_HaveValidSquareArknightsPngIconsOnDisk()
+    {
+        string dir = Path.Combine(TestRuntimeSetup.ModProjectRoot, "assets", "collectibles");
+        Assert.True(Directory.Exists(dir), $"找不到藏品圖示資料夾：{dir}");
+
+        byte[] pngMagic = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+        foreach (CollectibleDefinition col in CollectibleCatalog.All)
+        {
+            string file = Path.Combine(dir, $"{col.Id}.png");
+            Assert.True(File.Exists(file), $"缺少藏品官方 PNG 圖示：{file}");
+
+            byte[] bytes = File.ReadAllBytes(file);
+            Assert.True(bytes.Length >= 4096, $"藏品 PNG 檔案異常過小：{file} ({bytes.Length} bytes)");
+            Assert.Equal(pngMagic, bytes[..8]);
+
+            // 解析 PNG IHDR 寬高（Big-Endian），確認已補齊為正方形避免遺物列變形
+            int width = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
+            int height = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
+            Assert.True(width >= 128 && width == height, $"藏品 PNG 應為 >=128 正方形貼圖：{col.Id} 實測 {width}x{height}");
+        }
+    }
+
+    [Fact]
     public void FireAndSteel_TargetsSingleCoreEnemyInsteadOfAllEnemies()
     {
         Assert.True(ContractCatalog.TryGet("apex_fire_and_steel_3", out ContractDefinition fireSteel));
