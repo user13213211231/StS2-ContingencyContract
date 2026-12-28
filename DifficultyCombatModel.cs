@@ -677,6 +677,17 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 await ApplyPowerByTypeAsync(choiceContext, grant.PowerType, enemies, grant.Amount);
             }
 
+            // 復仇：火與鋼 — 每場戰鬥僅賦予 1 隻核心敵人（血量最高者，同血確定性挑選），避免小怪群全員鎖血過難
+            if (contracts.FireAndSteelSingleTargetPercent > 0)
+            {
+                int maxHp = enemies.Max(e => e.MaxHp);
+                var topHpEnemies = enemies.Where(e => e.MaxHp == maxHp).ToList();
+                var steelRng = new Random(unchecked((runState.TotalFloor * 7919) ^ (enemies.Count * 131) ^ 0x3F29));
+                Creature steelTarget = topHpEnemies[steelRng.Next(topHpEnemies.Count)];
+                await PowerCmd.Apply<ArtifactPower>(choiceContext, steelTarget, 1, null, null);
+                await PowerCmd.Apply<FireAndSteelPower>(choiceContext, steelTarget, contracts.FireAndSteelSingleTargetPercent, null, null);
+            }
+
             // 尖滅測試：傳令兵指令 ＆ 技術革新（確定性隨機挑出核心單位）
             var pickRng = new Random(unchecked((runState.TotalFloor * 3137) ^ (enemies.Count * 97) ^ 0x5A17));
             Creature? heraldTarget = null;

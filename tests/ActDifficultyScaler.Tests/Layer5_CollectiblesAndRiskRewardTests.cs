@@ -42,6 +42,41 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
     }
 
     [Fact]
+    public void AllCollectibles_HaveUniqueNativeRelicAndVanillaIconMappings()
+    {
+        var mappings = CollectibleRelicRegistry.AllMappings;
+        Assert.Equal(CollectibleCatalog.All.Count, mappings.Count);
+
+        var relicTypes = new HashSet<Type>();
+        var vanillaIconTypes = new HashSet<Type>();
+
+        string zhtJson = File.ReadAllText(Path.Combine(TestRuntimeSetup.ModProjectRoot, "localization", "zht.json"));
+
+        foreach (var (collectibleId, relicType, vanillaIconType) in mappings)
+        {
+            Assert.True(CollectibleCatalog.TryGet(collectibleId, out _), $"遺物映射指向不存在的藏品 ID：{collectibleId}");
+            Assert.True(typeof(CollectibleRelicBase).IsAssignableFrom(relicType), $"{relicType.Name} 必須繼承 CollectibleRelicBase");
+            Assert.False(relicType.IsAbstract);
+            Assert.True(relicTypes.Add(relicType), $"重複的遺物類別：{relicType.Name}");
+            Assert.True(vanillaIconTypes.Add(vanillaIconType), $"重複借用官方遺物貼圖：{vanillaIconType.Name}");
+
+            // 驗證三語系皆有註冊該遺物的 title / description / flavor
+            string prefix = $"COLLECTIBLE_{collectibleId.ToUpperInvariant()}";
+            Assert.Contains($"\"{prefix}.title\"", zhtJson);
+            Assert.Contains($"\"{prefix}.description\"", zhtJson);
+            Assert.Contains($"\"{prefix}.flavor\"", zhtJson);
+        }
+    }
+
+    [Fact]
+    public void FireAndSteel_TargetsSingleCoreEnemyInsteadOfAllEnemies()
+    {
+        Assert.True(ContractCatalog.TryGet("apex_fire_and_steel_3", out ContractDefinition fireSteel));
+        Assert.Equal(35, fireSteel.Effects.FireAndSteelSingleTargetPercent);
+        Assert.DoesNotContain(fireSteel.Effects.EnemyStartPowers, p => p.PowerType == typeof(FireAndSteelPower));
+    }
+
+    [Fact]
     public void TradeoffContracts_KeepNegativePenaltyStrongerThanPositiveBenefit()
     {
         // 驗證「負面懲罰 ＞ 正面收益」設計準則

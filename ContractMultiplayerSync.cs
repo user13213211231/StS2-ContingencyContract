@@ -205,6 +205,7 @@ internal static class ContractMultiplayerSync
 
             if (added && CollectibleCatalog.TryGet(msg.CollectibleId, out CollectibleDefinition def))
             {
+                CollectibleRelicRegistry.EnsureObtainedForPlayerFireAndForget(runState, msg.PlayerNetId, msg.CollectibleId);
                 CollectibleRewardExecutor.GrantImmediateForPlayerFireAndForget(runState, msg.PlayerNetId, def, msg.PickIndex);
             }
 
@@ -300,11 +301,14 @@ internal static class ContractMultiplayerSync
                 for (int i = 0; i < newList.Count; i++)
                 {
                     string cid = newList[i];
-                    if ((oldSet == null || !oldSet.Contains(cid)) &&
-                        CollectibleCatalog.TryGet(cid, out CollectibleDefinition cdef) &&
-                        cdef.ImmediateReward is { HasAnyReward: true })
+                    if (oldSet == null || !oldSet.Contains(cid))
                     {
-                        CollectibleRewardExecutor.GrantImmediateForPlayerFireAndForget(runState, otherNetId, cdef, i);
+                        CollectibleRelicRegistry.EnsureObtainedForPlayerFireAndForget(runState, otherNetId, cid);
+                        if (CollectibleCatalog.TryGet(cid, out CollectibleDefinition cdef) &&
+                            cdef.ImmediateReward is { HasAnyReward: true })
+                        {
+                            CollectibleRewardExecutor.GrantImmediateForPlayerFireAndForget(runState, otherNetId, cdef, i);
+                        }
                     }
                 }
             }

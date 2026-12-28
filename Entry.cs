@@ -16,7 +16,7 @@ namespace ActDifficultyScaler;
 public static class Entry
 {
     public const string ModId = "ActDifficultyScaler";
-    public const string Version = "0.12.0";
+    public const string Version = "0.13.0";
     public const string RunConfigKey = "act_difficulty_config";
     public const string ContractStateKey = "act_contract_state";
     public const string DefaultsKey = "defaults";
@@ -89,6 +89,7 @@ public static class Entry
                 contentRegistry.RegisterPower<RapidHealingPower>();
                 contentRegistry.RegisterPower<PiercingBoltsPower>();
                 contentRegistry.RegisterCard<StatusCardPool, RuggedTerrainCard>();
+                CollectibleRelicRegistry.RegisterAll(contentRegistry);
             }
 
             TacticalAssetLoader.RegisterPowerAssetsAndLocalization();
@@ -123,6 +124,7 @@ public static class Entry
                     ContractMultiplayerSync.BroadcastFromHost(contracts);
                 }
 
+                CollectibleRelicRegistry.SyncAllOwnedRelicsOnLoad(evt.RunState);
                 ContractSelectionOverlay.ReopenPendingIfNeeded(evt.RunState);
                 CollectibleSelectionOverlay.CheckAndOpenForLocalPlayer(evt.RunState);
                 DifficultyHudPanel.RefreshActive();

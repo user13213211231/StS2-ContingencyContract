@@ -130,6 +130,9 @@ public sealed record ContractEffectSpec
     public int RuggedTerrainPerTurn { get; init; }
     public int RuggedTerrainExtraCycleBonus { get; init; }
 
+    /// <summary>復仇：火與鋼 — 每場戰鬥僅指定 1 隻核心敵人（血量最高者）獲得人工製品與火與鋼（避免小怪群全員鎖血）。</summary>
+    public int FireAndSteelSingleTargetPercent { get; init; }
+
     /// <summary>目標：傳令兵指令 — 多怪戰隨機 1 隻敵人開全場光環，擊殺後令其餘敵人虛弱。</summary>
     public int HeraldAuraPercent { get; init; }
 
@@ -263,19 +266,15 @@ public static class ContractCatalog
     public static readonly IReadOnlyList<ContractFamily> Families =
     [
         // === 0. 終極協議（唯一 Lv.3 · 高危 · 附簽署獎勵 · 每局最多簽署 2 個） ===
-        BuildFamily("apex_fire_and_steel", "復仇：火與鋼", "CC#12 起源行動：紅刀半血狂暴減傷與致命傷【重生無敵】", ContractCategory.Apex,
+        BuildFamily("apex_fire_and_steel", "復仇：火與鋼", "CC#12 起源行動：每場指定 1 隻敵人成為紅刀菁英（半血狂暴減傷＋致命傷重生無敵）", ContractCategory.Apex,
         [
             Tier("apex_fire_and_steel_3", "apex_fire_and_steel", "復仇：火與鋼",
-                "全體敵人最大生命 +20%、開場獲得 1 層人工製品與【復仇：火與鋼】：半血以下立刻 +5 力量、回復 12% 最大生命並獲 35% 攻擊減傷；首次受到致命傷害時鎖血 1 點並觸發【重生無敵】（至玩家下回合開始免疫所有攻擊傷害）。",
+                "全體敵人最大生命 +20%，並於每場戰鬥指定 1 隻核心敵人獲得 1 層人工製品與【復仇：火與鋼】（小怪群不再全員鎖血）：半血以下立刻 +5 力量、回復 12% 最大生命並獲 35% 攻擊減傷；首次受到致命傷害時鎖血 1 點並觸發【重生無敵】（至玩家下回合開始免疫所有攻擊傷害）。",
                 ContractCategory.Apex, 3, 940,
                 new()
                 {
                     EnemyHpBonus = 0.20m,
-                    EnemyStartPowers =
-                    [
-                        new(typeof(ArtifactPower), 1),
-                        new(typeof(FireAndSteelPower), 35)
-                    ]
+                    FireAndSteelSingleTargetPercent = 35
                 },
                 new ContractSignupReward { Gold = 150, HealPercent = 0.25m })
         ], PreviewIconFile: "power_fire_steel.png", IsApex: true),
@@ -1528,6 +1527,9 @@ public sealed class ContractRunState
 
     [JsonIgnore]
     public int RuggedTerrainExtraCycleBonus => ActiveDefinitions.Sum(d => d.Effects.RuggedTerrainExtraCycleBonus);
+
+    [JsonIgnore]
+    public int FireAndSteelSingleTargetPercent => ActiveDefinitions.Max(d => (int?)d.Effects.FireAndSteelSingleTargetPercent) ?? 0;
 
     [JsonIgnore]
     public int HeraldAuraPercent => ActiveDefinitions.Max(d => (int?)d.Effects.HeraldAuraPercent) ?? 0;

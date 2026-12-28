@@ -279,16 +279,39 @@ public static class CollectibleSelectionOverlay
         catLbl.AddThemeColorOverride("font_color", def.IsKingPiece ? TacticalTheme.GoldBright : TacticalTheme.TextMuted);
         tagRow.AddChild(catLbl);
 
-        // 藏品名稱
+        // 藏品名稱列（含原生官方遺物高解析圖示）
+        var titleRow = new HBoxContainer();
+        titleRow.AddThemeConstantOverride("separation", 10);
+        box.AddChild(titleRow);
+
+        string? vanillaIconPath = CollectibleRelicRegistry.TryGetVanillaIconPath(def.Id);
+        if (!string.IsNullOrEmpty(vanillaIconPath) && ResourceLoader.Exists(vanillaIconPath))
+        {
+            Texture2D? iconTex = ResourceLoader.Load<Texture2D>(vanillaIconPath, null, ResourceLoader.CacheMode.Reuse);
+            if (iconTex != null)
+            {
+                var iconRect = new TextureRect
+                {
+                    Texture = iconTex,
+                    CustomMinimumSize = new Vector2(44f, 44f),
+                    ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                    StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                    MouseFilter = Control.MouseFilterEnum.Ignore
+                };
+                titleRow.AddChild(iconRect);
+            }
+        }
+
         var nameLbl = new Label
         {
             Text = def.Name,
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            CustomMinimumSize = new Vector2(260f, 0f)
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(200f, 0f)
         };
         nameLbl.AddThemeFontSizeOverride("font_size", 19);
         nameLbl.AddThemeColorOverride("font_color", TacticalTheme.TextPrimary);
-        box.AddChild(nameLbl);
+        titleRow.AddChild(nameLbl);
 
         // 原汁原味方舟風味語錄
         var loreLbl = new Label
@@ -363,6 +386,7 @@ public static class CollectibleSelectionOverlay
 
         if (added && CollectibleCatalog.TryGet(collectibleId, out CollectibleDefinition def))
         {
+            CollectibleRelicRegistry.EnsureObtainedForPlayerFireAndForget(runState, localNetId, collectibleId);
             CollectibleRewardExecutor.GrantImmediateForPlayerFireAndForget(runState, localNetId, def, pickIndex);
         }
 
