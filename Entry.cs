@@ -16,7 +16,7 @@ namespace ActDifficultyScaler;
 public static class Entry
 {
     public const string ModId = "ActDifficultyScaler";
-    public const string Version = "0.11.0";
+    public const string Version = "0.12.0";
     public const string RunConfigKey = "act_difficulty_config";
     public const string ContractStateKey = "act_contract_state";
     public const string DefaultsKey = "defaults";
@@ -82,6 +82,7 @@ public static class Entry
                 contentRegistry.RegisterPower<FormationSynergyPower>();
                 contentRegistry.RegisterPower<FrontlineAdvancePower>();
                 contentRegistry.RegisterPower<NervousImpairmentPower>();
+                contentRegistry.RegisterPower<NervousShockPower>();
                 contentRegistry.RegisterPower<DeflectionFieldPower>();
                 contentRegistry.RegisterPower<HeraldLeaderPower>();
                 contentRegistry.RegisterPower<RhineEngineerPower>();

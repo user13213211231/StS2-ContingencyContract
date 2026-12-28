@@ -513,7 +513,7 @@ public static class ContractCodexOverlay
         var lbl = new Label
         {
             Text = $"集成戰略收藏品規則：每累計滿 {CollectibleCatalog.RiskPerCollectible} 點危機等級，每位玩家各自獨立觸發一次「收藏品三選一」（共 {CollectibleCatalog.All.Count} 件原汁原味方舟經典藏品）。\n" +
-                   $"👑 國王套裝聯動：集齊任意 ≥2 件國王藏品立刻解鎖【王者威儀】（每回合基礎能量 +1、攻擊傷害 +10%）｜目前你已收錄 {agg.OwnedCount} 件（國王件 {agg.KingPieceCount}/4）。",
+                   $"👑 國王套裝聯動（壓血限定）：所有國王件皆須生命 ≤50% 生效；集齊 ≥2 件於 ≤50% 血量解鎖【王者威儀】（能量 +1、攻擊 +10%）｜目前收錄 {agg.OwnedCount} 件（國王件 {agg.KingPieceCount}/4）。",
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             CustomMinimumSize = new Vector2(856f, 0f)
         };

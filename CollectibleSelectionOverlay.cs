@@ -172,10 +172,10 @@ public static class CollectibleSelectionOverlay
         titleCol.AddChild(titleLbl);
 
         string kingHint = currentAgg.HasKingSetBonus
-            ? "👑【王者威儀】套裝已啟動（能量 +1、攻擊 +10%）"
+            ? "👑【王者威儀】套裝已集齊（生命 ≤50% 啟動：能量 +1、攻擊 +10%）"
             : currentAgg.KingPieceCount == 1
-                ? "👑 已持有 1 件國王藏品：再選 1 件立刻啟動【王者威儀】套裝！"
-                : "每人獨立挑選 1 件專屬藏品（整局常駐生效，多人聯機互不搶奪）";
+                ? "👑 已持有 1 件國王藏品：再選 1 件解鎖【王者威儀】（全部國王件需壓血 ≤50% 生效）！"
+                : "每人獨立挑選 1 件專屬藏品（整局常駐生效，國王套裝需壓血 ≤50% 生效）";
 
         var descLbl = new Label
         {

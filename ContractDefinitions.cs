@@ -106,16 +106,19 @@ public sealed record ContractEffectSpec
     public decimal ShopPriceMultiplier { get; init; } = 1m;
     public decimal GoldMultiplier { get; init; } = 1m;
 
-    /// <summary>源石環境：侵蝕 — 戰鬥中暫時降低玩家最大生命上限比例（戰後恢復）。</summary>
+    /// <summary>源石環境：侵蝕 — 戰鬥中暫時降低玩家與敵方最大生命上限比例（敵方降幅較少，戰後恢復）。</summary>
     public decimal CombatMaxHpReductionFraction { get; init; }
+    public decimal EnemyCombatMaxHpReductionFraction { get; init; }
 
-    /// <summary>源石環境：神經損傷 — 疊滿 3 次破甲命中時引爆的傷害與虛弱層數。</summary>
+    /// <summary>源石環境：神經損傷 — 疊滿 3 次破甲命中時引爆的傷害與虛弱層數（爆條附加單攻限制並當回合進 CD）。</summary>
     public int NervousImpairmentBurstDamage { get; init; }
     public int NervousImpairmentBurstWeak { get; init; }
 
-    /// <summary>目標：戰略調度 — 每回合最多可打出的能力牌／技能牌數量（0 = 不限）。</summary>
+    /// <summary>目標：戰略調度 — 每回合最多可打出的能力牌／技能牌數量（觸發限制時回能並抽牌）。</summary>
     public int MaxPowerCardsPerTurn { get; init; }
     public int MaxSkillCardsPerTurn { get; init; }
+    public int StrategicDispatchTriggerEnergy { get; init; }
+    public int StrategicDispatchTriggerDraw { get; init; }
 
     /// <summary>目標：效率低下 — 每次洗牌時往棄牌堆加入 N 張【暈眩（Dazed）】。</summary>
     public int ShuffleDazedCount { get; init; }
@@ -136,9 +139,10 @@ public sealed record ContractEffectSpec
     /// <summary>目標：絕密作戰 — 卡牌獲得格擋固定 -N；但單卡原始格擋 ≥12（大盾）反而獲得 +N 重甲獎勵。</summary>
     public int TopSecretFlatBlockPenalty { get; init; }
 
-    /// <summary>目標：營養工作餐 — 提高敵方血量，但戰勝後給予全體玩家額外回血與金幣。</summary>
+    /// <summary>目標：營養工作餐 — 提高敵方血量，戰勝後給予全體玩家最大生命上限提升。</summary>
     public int NutritiousVictoryHeal { get; init; }
     public int NutritiousVictoryGold { get; init; }
+    public int NutritiousVictoryMaxHp { get; init; }
 
     public int LastLinePenaltyStrength { get; init; }
     public int LastLinePenaltyBlock { get; init; }
@@ -430,32 +434,32 @@ public static class ContractCatalog
                 benefitSummary: "擊殺傳令兵：其餘敵人全體 2 層虛弱")
         ], PreviewIconFile: "power_herald.png"),
 
-        BuildFamily("tech_innovation", "目標：技術革新", "可破解＋正回饋：修復工程師幫隊友回血補甲，擊殺後全隊奪取回血與能量", ContractCategory.EnemyBuff,
+        BuildFamily("tech_innovation", "目標：技術革新", "可破解＋正回饋：修復工程師只幫其他敵方隊友回血補甲（不奶自己），擊殺後全隊奪取回血與能量", ContractCategory.EnemyBuff,
         [
             Tier("tech_innovation_1", "tech_innovation", "目標：技術革新 I",
-                "開局指定 1 隻敵人獲得【萊茵修復工程師】：每回合結束為血量最低友軍回復 8% 生命並補 5 × 玩家人數 護甲（逐回合衰減）。擊殺它時，全體玩家立刻回復 4 點生命並獲得 +1 能量！",
+                "多怪戰開局指定 1 隻敵人獲得【萊茵修復工程師】：每回合結束為其他血量最低友軍回復 8% 生命並補 5 × 玩家人數 護甲（絕不治療自己；單怪戰改獲 +1 力量）。擊殺工程師時，全體玩家立刻回復 4 點生命並獲得 +1 能量！",
                 ContractCategory.EnemyBuff, 1, 140,
                 new() { RhineEngineerHealPercent = 8 },
                 benefitSummary: "擊殺工程師：全隊回血 +4 並 +1 能量"),
             Tier("tech_innovation_2", "tech_innovation", "目標：技術革新 II",
-                "開局指定 1 隻敵人獲得【萊茵修復工程師】：每回合結束為血量最低友軍回復 14% 生命並補 9 × 玩家人數 護甲（逐回合衰減）。擊殺它時，全體玩家立刻回復 6 點生命並獲得 +1 能量！",
+                "多怪戰開局指定 1 隻敵人獲得【萊茵修復工程師】：每回合結束為其他血量最低友軍回復 14% 生命並補 9 × 玩家人數 護甲（絕不治療自己；單怪戰改獲 +2 力量）。擊殺工程師時，全體玩家立刻回復 6 點生命並獲得 +1 能量！",
                 ContractCategory.EnemyBuff, 2, 320,
                 new() { RhineEngineerHealPercent = 14 },
                 benefitSummary: "擊殺工程師：全隊回血 +6 並 +1 能量")
         ], PreviewIconFile: "power_engineer.png"),
 
-        BuildFamily("rapid_healing", "目標：急速癒合", "可破解＋正回饋：敵人每回合再生，但附帶負面狀態時禁療且易受額外傷", ContractCategory.EnemyBuff,
+        BuildFamily("rapid_healing", "目標：急速癒合", "可破解＋正回饋：敵人每回合再生，需掛滿「玩家人數種」不同負面狀態才禁療且易傷", ContractCategory.EnemyBuff,
         [
             Tier("rapid_healing_1", "rapid_healing", "目標：急速癒合 I",
-                "全體敵人開場獲得【急速癒合 6%】：每回合結束回復 6% 最大生命；但若其身上帶有任意負面狀態（Debuff），當回合完全禁療且受到攻擊傷害額外 +10%！",
+                "全體敵人開場獲得【急速癒合 6%】：每回合結束回復 6% 最大生命；當敵人身上同時帶有 ≥ 玩家人數 種不同負面狀態（Debuff）時，當回合完全禁療且受到攻擊傷害額外 +10%！",
                 ContractCategory.EnemyBuff, 1, 130,
                 new() { EnemyStartPowers = [new(typeof(RapidHealingPower), 6)] },
-                benefitSummary: "上 Debuff：敵人禁療且受傷 +10%"),
+                benefitSummary: "掛滿人數種 Debuff：禁療且受傷 +10%"),
             Tier("rapid_healing_2", "rapid_healing", "目標：急速癒合 II",
-                "全體敵人開場獲得【急速癒合 10%】：每回合結束回復 10% 最大生命；但若其身上帶有任意負面狀態（Debuff），當回合完全禁療且受到攻擊傷害額外 +10%！",
+                "全體敵人開場獲得【急速癒合 10%】：每回合結束回復 10% 最大生命；當敵人身上同時帶有 ≥ 玩家人數 種不同負面狀態（Debuff）時，當回合完全禁療且受到攻擊傷害額外 +10%！",
                 ContractCategory.EnemyBuff, 2, 300,
                 new() { EnemyStartPowers = [new(typeof(RapidHealingPower), 10)] },
-                benefitSummary: "上 Debuff：敵人禁療且受傷 +10%")
+                benefitSummary: "掛滿人數種 Debuff：禁療且受傷 +10%")
         ], PreviewIconFile: "power_rapid_heal.png"),
 
         BuildFamily("zizai_shield_check", "目標：破盾檢定", "可破解＋正回饋：敵人奇數回合蓄盾，當回合破盾可打斷強化並令其易傷", ContractCategory.EnemyBuff,
@@ -500,513 +504,495 @@ public static class ContractCatalog
                 benefitSummary: "戰勝全隊額外回復 +7 HP")
         ], PreviewIconFile: "power_frontline.png"),
 
-        BuildFamily("deflection_field", "目標：偏折力場", "可破解＋過牌回饋：敵人每回合前 1~2 次受擊減傷 50%，但我方首回合多抽牌", ContractCategory.EnemyBuff,
+        BuildFamily("deflection_field", "目標：偏折力場", "可破解＋破膜控場：整場總次數受擊減傷 50%，耗盡次數後立刻擊暈敵人 1 回合", ContractCategory.EnemyBuff,
         [
             Tier("deflection_field_1", "deflection_field", "目標：偏折力場 I",
-                "全體敵人開場獲得【偏折力場 1】：每回合第 1 次受擊傷害降低 50%。【正收益】每場戰鬥第 1 回合全體玩家額外抽 1 張牌。",
+                "全體敵人開場獲得【偏折力場 3】：總計前 3 次受到攻擊傷害降低 50%（不再每回合刷新）。【破膜回饋】最後 1 層力場耗盡時，該敵人立刻陷入暈眩 1 回合！",
                 ContractCategory.EnemyBuff, 1, 130,
-                new() { EnemyStartPowers = [new(typeof(DeflectionFieldPower), 1)], PlayerFirstTurnBonusDraw = 1 },
-                benefitSummary: "首回合全隊額外抽 +1 張牌"),
+                new() { EnemyStartPowers = [new(typeof(DeflectionFieldPower), 3)] },
+                benefitSummary: "打破 3 層力場：立刻擊暈該敵人 1 回合"),
             Tier("deflection_field_2", "deflection_field", "目標：偏折力場 II",
-                "全體敵人開場獲得【偏折力場 2】：每回合前 2 次受擊傷害降低 50%。【正收益】每場戰鬥第 1 回合全體玩家額外抽 1 張牌並獲得 +1 能量。",
+                "全體敵人開場獲得【偏折力場 5】：總計前 5 次受到攻擊傷害降低 50%（不再每回合刷新）。【破膜回饋】最後 1 層力場耗盡時，該敵人立刻陷入暈眩 1 回合！",
                 ContractCategory.EnemyBuff, 2, 300,
-                new() { EnemyStartPowers = [new(typeof(DeflectionFieldPower), 2)], PlayerFirstTurnBonusDraw = 1, PlayerFirstTurnBonusEnergy = 1 },
-                benefitSummary: "首回合全隊抽 +1 牌、+1 能量")
+                new() { EnemyStartPowers = [new(typeof(DeflectionFieldPower), 5)] },
+                benefitSummary: "打破 5 層力場：立刻擊暈該敵人 1 回合")
         ], PreviewIconFile: "power_deflection.png"),
 
-        BuildFamily("enemy_hp", "源石環境：活性", "雙面刃：提高敵人血量，但每場戰勝給予高額懸賞金幣", ContractCategory.EnemyBuff,
+        BuildFamily("enemy_hp", "源石環境：活性", "方舟經典基礎指標：提升所有敵人的最大生命值", ContractCategory.EnemyBuff,
         [
             Tier("enemy_hp_1", "enemy_hp", "源石環境：活性 I",
-                "所有敵人最大生命額外 +10%。【雙面刃收益】每場戰勝後全體玩家額外獲得 +15 金幣。",
+                "所有敵人最大生命額外 +10%（可與章節倍率疊加）。",
                 ContractCategory.EnemyBuff, 1, 100,
-                new() { EnemyHpBonus = 0.10m, VictoryBonusGold = 15 },
-                benefitSummary: "戰勝額外懸賞 +15 金幣"),
+                new() { EnemyHpBonus = 0.10m }),
             Tier("enemy_hp_2", "enemy_hp", "源石環境：活性 II",
-                "所有敵人最大生命額外 +20%。【雙面刃收益】每場戰勝後全體玩家額外獲得 +28 金幣。",
+                "所有敵人最大生命額外 +20%（可與章節倍率疊加）。",
                 ContractCategory.EnemyBuff, 2, 240,
-                new() { EnemyHpBonus = 0.20m, VictoryBonusGold = 28 },
-                benefitSummary: "戰勝額外懸賞 +28 金幣"),
+                new() { EnemyHpBonus = 0.20m }),
             Tier("enemy_hp_3", "enemy_hp", "源石環境：活性 III",
-                "所有敵人最大生命額外 +35%。【雙面刃收益】每場戰勝後全體玩家額外獲得 +45 金幣。",
+                "所有敵人最大生命額外 +35%（可與章節倍率疊加）。",
                 ContractCategory.EnemyBuff, 3, 460,
-                new() { EnemyHpBonus = 0.35m, VictoryBonusGold = 45 },
-                benefitSummary: "戰勝額外懸賞 +45 金幣")
+                new() { EnemyHpBonus = 0.35m })
         ]),
 
-        BuildFamily("enemy_atk", "源石環境：刺激", "雙面刃：敵我雙方攻擊傷害同步激增（高風險狂戰互拚）", ContractCategory.EnemyBuff,
+        BuildFamily("enemy_atk", "源石環境：刺激", "方舟經典基礎指標：提升所有敵人的攻擊傷害", ContractCategory.EnemyBuff,
         [
             Tier("enemy_atk_1", "enemy_atk", "源石環境：刺激 I",
-                "所有敵人攻擊傷害額外 +8%（受上限保護）。【雙面刃收益】全體玩家攻擊傷害同步 +8%！",
+                "所有敵人攻擊傷害額外 +8%（仍受攻擊上限保護）。",
                 ContractCategory.EnemyBuff, 1, 100,
-                new() { EnemyAttackBonus = 0.08m, PlayerAttackMultiplier = 1.08m },
-                benefitSummary: "全隊攻擊傷害同步 +8%"),
+                new() { EnemyAttackBonus = 0.08m }),
             Tier("enemy_atk_2", "enemy_atk", "源石環境：刺激 II",
-                "所有敵人攻擊傷害額外 +15%（受上限保護）。【雙面刃收益】全體玩家攻擊傷害同步 +14%！",
+                "所有敵人攻擊傷害額外 +15%（仍受攻擊上限保護）。",
                 ContractCategory.EnemyBuff, 2, 240,
-                new() { EnemyAttackBonus = 0.15m, PlayerAttackMultiplier = 1.14m },
-                benefitSummary: "全隊攻擊傷害同步 +14%"),
+                new() { EnemyAttackBonus = 0.15m }),
             Tier("enemy_atk_3", "enemy_atk", "源石環境：刺激 III",
-                "所有敵人攻擊傷害額外 +25%（受上限保護）。【雙面刃收益】全體玩家攻擊傷害同步 +22%！",
+                "所有敵人攻擊傷害額外 +25%（仍受攻擊上限保護）。",
                 ContractCategory.EnemyBuff, 3, 460,
-                new() { EnemyAttackBonus = 0.25m, PlayerAttackMultiplier = 1.22m },
-                benefitSummary: "全隊攻擊傷害同步 +22%")
+                new() { EnemyAttackBonus = 0.25m })
         ]),
 
-        BuildFamily("enemy_start_block", "目標：鐵壁防禦", "雙面刃：敵方首回合免傷，但我方開局同獲重盾與額外抽牌", ContractCategory.EnemyBuff,
+        BuildFamily("enemy_start_block", "目標：鐵壁防禦", "雙面刃：敵方首回合大幅免傷，我方開戰獲小幅護甲準備", ContractCategory.EnemyBuff,
         [
             Tier("enemy_start_block_1", "enemy_start_block", "目標：鐵壁防禦 I",
-                "戰鬥第 1 回合所有敵人攻擊減傷 25%。【雙面刃收益】開戰全隊獲得 +8 護甲並首回合多抽 1 張牌。",
+                "戰鬥第 1 回合所有敵人攻擊減傷 30%。【正收益】開戰全隊獲得 +5 護甲。",
                 ContractCategory.EnemyBuff, 1, 100,
-                new() { EnemyStartPowers = [new(typeof(FirstTurnGuardPower), 25)], PlayerCombatStartBonusBlock = 8, PlayerFirstTurnBonusDraw = 1 },
-                benefitSummary: "開戰 +8 護甲、首回合抽 +1 牌"),
+                new() { EnemyStartPowers = [new(typeof(FirstTurnGuardPower), 30)], PlayerCombatStartBonusBlock = 5 },
+                benefitSummary: "開戰全隊獲得 +5 護甲"),
             Tier("enemy_start_block_2", "enemy_start_block", "目標：鐵壁防禦 II",
-                "戰鬥第 1 回合所有敵人攻擊減傷 45%。【雙面刃收益】開戰全隊獲得 +14 護甲並首回合多抽 1 張牌。",
+                "戰鬥第 1 回合所有敵人攻擊減傷 50%。【正收益】開戰全隊獲得 +9 護甲。",
                 ContractCategory.EnemyBuff, 2, 240,
-                new() { EnemyStartPowers = [new(typeof(FirstTurnGuardPower), 45)], PlayerCombatStartBonusBlock = 14, PlayerFirstTurnBonusDraw = 1 },
-                benefitSummary: "開戰 +14 護甲、首回合抽 +1 牌"),
+                new() { EnemyStartPowers = [new(typeof(FirstTurnGuardPower), 50)], PlayerCombatStartBonusBlock = 9 },
+                benefitSummary: "開戰全隊獲得 +9 護甲"),
             Tier("enemy_start_block_3", "enemy_start_block", "目標：鐵壁防禦 III",
-                "戰鬥第 1 回合所有敵人攻擊減傷 65%。【雙面刃收益】開戰全隊獲得 +20 護甲並首回合多抽 1 張牌。",
+                "戰鬥第 1 回合所有敵人攻擊減傷 70%。【正收益】開戰全隊獲得 +13 護甲。",
                 ContractCategory.EnemyBuff, 3, 460,
-                new() { EnemyStartPowers = [new(typeof(FirstTurnGuardPower), 65)], PlayerCombatStartBonusBlock = 20, PlayerFirstTurnBonusDraw = 1 },
-                benefitSummary: "開戰 +20 護甲、首回合抽 +1 牌")
+                new() { EnemyStartPowers = [new(typeof(FirstTurnGuardPower), 70)], PlayerCombatStartBonusBlock = 13 },
+                benefitSummary: "開戰全隊獲得 +13 護甲")
         ], PreviewIconFile: "power_iron_guard.png"),
 
-        BuildFamily("enemy_regen_block", "目標：反裝甲", "雙面刃：敵軍每回合補甲（逐回合衰減），但擊破敵甲可獲護甲與回能", ContractCategory.EnemyBuff,
+        BuildFamily("enemy_regen_block", "目標：反裝甲", "高壓破盾對策：敵軍每回合補厚甲（逐回合衰減），但擊破敵甲可獲護甲與回能", ContractCategory.EnemyBuff,
         [
             Tier("enemy_regen_block_1", "enemy_regen_block", "目標：反裝甲 I",
-                "敵方每回合結束獲 4 × 人數 護甲（每回合衰減 20%）。【雙面刃收益】擊破敵方護甲時，攻擊者獲 +5 護甲（每回合首破額外 +1 能量）！",
+                "敵方每回合結束獲 6 × 人數 護甲（每回合衰減 20%）。【破盾回饋】擊破敵方護甲時，攻擊者獲 +4 護甲（每回合首破額外 +1 能量）！",
                 ContractCategory.EnemyBuff, 1, 110,
-                new() { EnemyEndTurnBlock = 4, EnemyBlockBrokenRewardBlock = 5, EnemyBlockBrokenRewardEnergy = 1 },
-                benefitSummary: "破敵盾：+5 護甲、首破 +1 能量"),
+                new() { EnemyEndTurnBlock = 6, EnemyBlockBrokenRewardBlock = 4, EnemyBlockBrokenRewardEnergy = 1 },
+                benefitSummary: "破敵盾：+4 護甲、每回合首破 +1 能量"),
             Tier("enemy_regen_block_2", "enemy_regen_block", "目標：反裝甲 II",
-                "敵方每回合結束獲 7 × 人數 護甲（每回合衰減 20%）。【雙面刃收益】擊破敵方護甲時，攻擊者獲 +8 護甲（每回合首破額外 +1 能量）！",
+                "敵方每回合結束獲 10 × 人數 護甲（每回合衰減 20%）。【破盾回饋】擊破敵方護甲時，攻擊者獲 +6 護甲（每回合首破額外 +1 能量）！",
                 ContractCategory.EnemyBuff, 2, 260,
-                new() { EnemyEndTurnBlock = 7, EnemyBlockBrokenRewardBlock = 8, EnemyBlockBrokenRewardEnergy = 1 },
-                benefitSummary: "破敵盾：+8 護甲、首破 +1 能量"),
+                new() { EnemyEndTurnBlock = 10, EnemyBlockBrokenRewardBlock = 6, EnemyBlockBrokenRewardEnergy = 1 },
+                benefitSummary: "破敵盾：+6 護甲、每回合首破 +1 能量"),
             Tier("enemy_regen_block_3", "enemy_regen_block", "目標：反裝甲 III",
-                "敵方每回合結束獲 10 × 人數 護甲（每回合衰減 20%）。【雙面刃收益】擊破敵方護甲時，攻擊者獲 +12 護甲（每回合首破額外 +1 能量）！",
+                "敵方每回合結束獲 15 × 人數 護甲（每回合衰減 20%）。【破盾回饋】擊破敵方護甲時，攻擊者獲 +9 護甲（每回合首破額外 +1 能量）！",
                 ContractCategory.EnemyBuff, 3, 480,
-                new() { EnemyEndTurnBlock = 10, EnemyBlockBrokenRewardBlock = 12, EnemyBlockBrokenRewardEnergy = 1 },
-                benefitSummary: "破敵盾：+12 護甲、首破 +1 能量")
+                new() { EnemyEndTurnBlock = 15, EnemyBlockBrokenRewardBlock = 9, EnemyBlockBrokenRewardEnergy = 1 },
+                benefitSummary: "破敵盾：+9 護甲、每回合首破 +1 能量")
         ]),
 
-        BuildFamily("enemy_start_str", "目標：淬火利刃", "雙面刃：開戰敵我雙方同時獲得力量（硬碰硬決鬥）", ContractCategory.EnemyBuff,
+        BuildFamily("enemy_start_str", "目標：淬火利刃", "雙面刃：敵方開場大幅獲得力量，我方僅獲少量力量補償", ContractCategory.EnemyBuff,
         [
             Tier("enemy_start_str_1", "enemy_start_str", "目標：淬火利刃 I",
-                "開戰全體敵人獲得 +1 力量。【雙面刃收益】全體玩家開戰同時獲得 +1 力量！",
+                "開戰全體敵人獲得 +2 力量。【正收益】全體玩家開戰獲得 +1 力量。",
                 ContractCategory.EnemyBuff, 1, 100,
-                new() { EnemyStartPowers = [new(typeof(StrengthPower), 1)], PlayerStartPowers = [new(typeof(StrengthPower), 1)] },
-                benefitSummary: "開戰全隊同步 +1 力量"),
+                new() { EnemyStartPowers = [new(typeof(StrengthPower), 2)], PlayerStartPowers = [new(typeof(StrengthPower), 1)] },
+                benefitSummary: "開戰全隊 +1 力量（敵 +2）"),
             Tier("enemy_start_str_2", "enemy_start_str", "目標：淬火利刃 II",
-                "開戰全體敵人獲得 +2 力量。【雙面刃收益】全體玩家開戰同時獲得 +2 力量！",
+                "開戰全體敵人獲得 +4 力量。【正收益】全體玩家開戰獲得 +1 力量。",
                 ContractCategory.EnemyBuff, 2, 250,
-                new() { EnemyStartPowers = [new(typeof(StrengthPower), 2)], PlayerStartPowers = [new(typeof(StrengthPower), 2)] },
-                benefitSummary: "開戰全隊同步 +2 力量"),
+                new() { EnemyStartPowers = [new(typeof(StrengthPower), 4)], PlayerStartPowers = [new(typeof(StrengthPower), 1)] },
+                benefitSummary: "開戰全隊 +1 力量（敵 +4）"),
             Tier("enemy_start_str_3", "enemy_start_str", "目標：淬火利刃 III",
-                "開戰全體敵人獲得 +3 力量。【雙面刃收益】全體玩家開戰同時獲得 +3 力量！",
+                "開戰全體敵人獲得 +6 力量。【正收益】全體玩家開戰獲得 +2 力量。",
                 ContractCategory.EnemyBuff, 3, 460,
-                new() { EnemyStartPowers = [new(typeof(StrengthPower), 3)], PlayerStartPowers = [new(typeof(StrengthPower), 3)] },
-                benefitSummary: "開戰全隊同步 +3 力量")
+                new() { EnemyStartPowers = [new(typeof(StrengthPower), 6)], PlayerStartPowers = [new(typeof(StrengthPower), 2)] },
+                benefitSummary: "開戰全隊 +2 力量（敵 +6）")
         ]),
 
-        BuildFamily("enemy_enrage", "源石環境：沸騰", "雙面刃：長戰敵方狂暴，但前 3 回合我方享速殺增傷紅利", ContractCategory.EnemyBuff,
+        BuildFamily("enemy_enrage", "源石環境：沸騰", "雙面刃：長戰敵方狂暴，前 3 回合我方享小幅速殺增傷", ContractCategory.EnemyBuff,
         [
             Tier("enemy_enrage_1", "enemy_enrage", "源石環境：沸騰 I",
-                "第 7 回合起敵人每回合 +1 力量。【雙面刃收益】戰鬥第 1～3 回合，全體玩家攻擊傷害 +12%！",
+                "第 7 回合起敵人每回合 +1 力量。【正收益】戰鬥第 1～3 回合全隊攻擊 +8%。",
                 ContractCategory.EnemyBuff, 1, 100,
-                new() { EnemyEnrageStartRound = 7, EnemyEnrageStrength = 1, EarlyThreeTurnsPlayerAttackBonus = 0.12m },
-                benefitSummary: "前 3 回合全隊攻擊 +12%"),
+                new() { EnemyEnrageStartRound = 7, EnemyEnrageStrength = 1, EarlyThreeTurnsPlayerAttackBonus = 0.08m },
+                benefitSummary: "前 3 回合全隊攻擊 +8%"),
             Tier("enemy_enrage_2", "enemy_enrage", "源石環境：沸騰 II",
-                "第 6 回合起敵人每回合 +1 力量。【雙面刃收益】戰鬥第 1～3 回合，全體玩家攻擊傷害 +18%！",
+                "第 6 回合起敵人每回合 +1 力量。【正收益】戰鬥第 1～3 回合全隊攻擊 +12%。",
                 ContractCategory.EnemyBuff, 2, 220,
-                new() { EnemyEnrageStartRound = 6, EnemyEnrageStrength = 1, EarlyThreeTurnsPlayerAttackBonus = 0.18m },
-                benefitSummary: "前 3 回合全隊攻擊 +18%"),
+                new() { EnemyEnrageStartRound = 6, EnemyEnrageStrength = 1, EarlyThreeTurnsPlayerAttackBonus = 0.12m },
+                benefitSummary: "前 3 回合全隊攻擊 +12%"),
             Tier("enemy_enrage_3", "enemy_enrage", "源石環境：沸騰 III",
-                "第 5 回合起敵人每回合 +2 力量。【雙面刃收益】戰鬥第 1～3 回合，全體玩家攻擊傷害 +25%！",
+                "第 5 回合起敵人每回合 +2 力量。【正收益】戰鬥第 1～3 回合全隊攻擊 +16%。",
                 ContractCategory.EnemyBuff, 3, 450,
-                new() { EnemyEnrageStartRound = 5, EnemyEnrageStrength = 2, EarlyThreeTurnsPlayerAttackBonus = 0.25m },
-                benefitSummary: "前 3 回合全隊攻擊 +25%")
+                new() { EnemyEnrageStartRound = 5, EnemyEnrageStrength = 2, EarlyThreeTurnsPlayerAttackBonus = 0.16m },
+                benefitSummary: "前 3 回合全隊攻擊 +16%")
         ]),
 
-        // === 2. 玩家限制類（全面改為「取捨型雙面刃」與「節奏補償」） ===
-        BuildFamily("top_secret_ops", "目標：絕密作戰", "構築雙面刃：小盾牌格擋減低，但重甲大盾（≥12）反獲重甲加成", ContractCategory.PlayerLimit,
+        // === 2. 玩家限制類（負面懲罰 ＞ 正面收益，靠策略與收藏品破局） ===
+        BuildFamily("top_secret_ops", "目標：絕密作戰", "構築雙面刃：小盾牌格擋減低，但單卡基礎格擋 ≥ 9 反而獲得重甲加成", ContractCategory.PlayerLimit,
         [
             Tier("top_secret_ops_1", "top_secret_ops", "目標：絕密作戰 I",
-                "卡牌獲得格擋固定 -2；【正收益】單張卡牌基礎格擋 ≥ 12（大盾）反而額外獲得 +2 格擋！",
+                "卡牌獲得格擋固定 -2；【正收益】單張卡牌基礎格擋 ≥ 9（厚盾牌）反而額外獲得 +2 格擋！",
                 ContractCategory.PlayerLimit, 1, 130,
                 new() { TopSecretFlatBlockPenalty = 2 },
-                benefitSummary: "大盾牌（≥12）反獲 +2 格擋"),
+                benefitSummary: "厚盾牌（基礎 ≥9）反獲 +2 格擋"),
             Tier("top_secret_ops_2", "top_secret_ops", "目標：絕密作戰 II",
-                "卡牌獲得格擋固定 -3；【正收益】單張卡牌基礎格擋 ≥ 12（大盾）反而額外獲得 +3 格擋！",
+                "卡牌獲得格擋固定 -3；【正收益】單張卡牌基礎格擋 ≥ 9（厚盾牌）反而額外獲得 +3 格擋！",
                 ContractCategory.PlayerLimit, 2, 300,
                 new() { TopSecretFlatBlockPenalty = 3 },
-                benefitSummary: "大盾牌（≥12）反獲 +3 格擋")
+                benefitSummary: "厚盾牌（基礎 ≥9）反獲 +3 格擋")
         ]),
 
-        BuildFamily("nervous_impairment", "源石環境：神經損傷", "雙面刃控條：破甲 3 次才引爆損傷，但我方格擋全面強化", ContractCategory.PlayerLimit,
+        BuildFamily("nervous_impairment", "源石環境：神經損傷", "損傷條控管：破甲 3 次引爆傷害並限制本回合僅能打 1 張攻擊牌（爆條當回合進冷卻）", ContractCategory.PlayerLimit,
         [
             Tier("nervous_impairment_1", "nervous_impairment", "源石環境：神經損傷 I",
-                "開局獲得【神經損傷 3】：受破甲傷害計數 -1，歸零爆發 8 傷並重置。【雙面刃收益】全體玩家卡牌格擋 +10%！",
+                "開局獲【神經損傷 3】：每次承受敵方破甲傷害計數 -1，歸零時爆發 8 點傷害並施加【神經震盪】（下/本回合最多只能打出 1 張攻擊牌）；爆條當回合進入冷卻不再重複觸發。",
                 ContractCategory.PlayerLimit, 1, 130,
                 new()
                 {
                     PlayerStartPowers = [new(typeof(NervousImpairmentPower), 3)],
                     NervousImpairmentBurstDamage = 8,
-                    NervousImpairmentBurstWeak = 0,
-                    PlayerBlockMultiplier = 1.10m
-                },
-                benefitSummary: "全隊卡牌格擋 +10%"),
+                    NervousImpairmentBurstWeak = 0
+                }),
             Tier("nervous_impairment_2", "nervous_impairment", "源石環境：神經損傷 II",
-                "開局獲得【神經損傷 3】：受破甲傷害計數 -1，歸零爆發 14 傷＋1 層虛弱並重置。【雙面刃收益】全體玩家卡牌格擋 +18%！",
+                "開局獲【神經損傷 3】：每次承受敵方破甲傷害計數 -1，歸零時爆發 14 點傷害、1 層虛弱並施加【神經震盪】（下/本回合最多只能打出 1 張攻擊牌）；爆條當回合進入冷卻不再重複觸發。",
                 ContractCategory.PlayerLimit, 2, 310,
                 new()
                 {
                     PlayerStartPowers = [new(typeof(NervousImpairmentPower), 3)],
                     NervousImpairmentBurstDamage = 14,
-                    NervousImpairmentBurstWeak = 1,
-                    PlayerBlockMultiplier = 1.18m
-                },
-                benefitSummary: "全隊卡牌格擋 +18%")
+                    NervousImpairmentBurstWeak = 1
+                })
         ], PreviewIconFile: "power_nervous.png"),
 
-        BuildFamily("originium_erosion", "源石環境：侵蝕", "雙面刃：戰中暫降最大生命，但換取高額攻擊力與戰後回血", ContractCategory.PlayerLimit,
+        BuildFamily("originium_erosion", "源石環境：侵蝕", "雙面刃：戰鬥中敵我雙方血上限同時削減（我方降幅較高，敵方降幅較少）", ContractCategory.PlayerLimit,
         [
             Tier("originium_erosion_1", "originium_erosion", "源石環境：侵蝕 I",
-                "戰鬥中最大生命暫降 10%（戰後恢復）。【雙面刃收益】全隊攻擊傷害 +10%，且戰勝回復 +4 HP！",
+                "戰鬥中所有玩家最大生命暫降 12%（戰後恢復）；【正收益】所有敵人戰鬥中最大生命同時降低 6%！",
                 ContractCategory.PlayerLimit, 1, 120,
-                new() { CombatMaxHpReductionFraction = 0.10m, PlayerAttackMultiplier = 1.10m, VictoryBonusHeal = 4 },
-                benefitSummary: "全隊攻擊 +10%、戰勝 +4 HP"),
+                new() { CombatMaxHpReductionFraction = 0.12m, EnemyCombatMaxHpReductionFraction = 0.06m },
+                benefitSummary: "敵方最大生命同步 -6%（我方 -12%）"),
             Tier("originium_erosion_2", "originium_erosion", "源石環境：侵蝕 II",
-                "戰鬥中最大生命暫降 18%（戰後恢復）。【雙面刃收益】全隊攻擊傷害 +16%，且戰勝回復 +6 HP！",
+                "戰鬥中所有玩家最大生命暫降 20%（戰後恢復）；【正收益】所有敵人戰鬥中最大生命同時降低 10%！",
                 ContractCategory.PlayerLimit, 2, 280,
-                new() { CombatMaxHpReductionFraction = 0.18m, PlayerAttackMultiplier = 1.16m, VictoryBonusHeal = 6 },
-                benefitSummary: "全隊攻擊 +16%、戰勝 +6 HP"),
+                new() { CombatMaxHpReductionFraction = 0.20m, EnemyCombatMaxHpReductionFraction = 0.10m },
+                benefitSummary: "敵方最大生命同步 -10%（我方 -20%）"),
             Tier("originium_erosion_3", "originium_erosion", "源石環境：侵蝕 III",
-                "戰鬥中最大生命暫降 28%（戰後恢復）。【雙面刃收益】全隊攻擊傷害 +24%，且戰勝回復 +8 HP！",
+                "戰鬥中所有玩家最大生命暫降 30%（戰後恢復）；【正收益】所有敵人戰鬥中最大生命同時降低 15%！",
                 ContractCategory.PlayerLimit, 3, 520,
-                new() { CombatMaxHpReductionFraction = 0.28m, PlayerAttackMultiplier = 1.24m, VictoryBonusHeal = 8 },
-                benefitSummary: "全隊攻擊 +24%、戰勝 +8 HP")
+                new() { CombatMaxHpReductionFraction = 0.30m, EnemyCombatMaxHpReductionFraction = 0.15m },
+                benefitSummary: "敵方最大生命同步 -15%（我方 -30%）")
         ]),
 
-        BuildFamily("player_atk_cut", "環境：高價值目標", "雙面刃：以攻換守，降低攻擊傷害但大幅強化格擋護盾", ContractCategory.PlayerLimit,
+        BuildFamily("player_atk_cut", "環境：高價值目標", "雙面刃：大幅降低攻擊傷害，換取小幅格擋強化（負面 ＞ 正面）", ContractCategory.PlayerLimit,
         [
             Tier("player_atk_cut_1", "player_atk_cut", "環境：高價值目標 I",
-                "玩家攻擊傷害降低 10%。【雙面刃收益】玩家所有格擋值提升 +15%！",
+                "玩家攻擊傷害降低 12%。【正收益】玩家所有格擋值提升 +8%。",
                 ContractCategory.PlayerLimit, 1, 120,
-                new() { PlayerAttackMultiplier = 0.90m, PlayerBlockMultiplier = 1.15m },
-                benefitSummary: "以攻換守：全隊格擋 +15%"),
+                new() { PlayerAttackMultiplier = 0.88m, PlayerBlockMultiplier = 1.08m },
+                benefitSummary: "全隊格擋 +8%（攻擊 -12%）"),
             Tier("player_atk_cut_2", "player_atk_cut", "環境：高價值目標 II",
-                "玩家攻擊傷害降低 18%。【雙面刃收益】玩家所有格擋值提升 +25%！",
+                "玩家攻擊傷害降低 20%。【正收益】玩家所有格擋值提升 +12%。",
                 ContractCategory.PlayerLimit, 2, 280,
-                new() { PlayerAttackMultiplier = 0.82m, PlayerBlockMultiplier = 1.25m },
-                benefitSummary: "以攻換守：全隊格擋 +25%"),
+                new() { PlayerAttackMultiplier = 0.80m, PlayerBlockMultiplier = 1.12m },
+                benefitSummary: "全隊格擋 +12%（攻擊 -20%）"),
             Tier("player_atk_cut_3", "player_atk_cut", "環境：高價值目標 III",
-                "玩家攻擊傷害降低 25%。【雙面刃收益】玩家所有格擋值提升 +35%！",
+                "玩家攻擊傷害降低 28%。【正收益】玩家所有格擋值提升 +18%。",
                 ContractCategory.PlayerLimit, 3, 500,
-                new() { PlayerAttackMultiplier = 0.75m, PlayerBlockMultiplier = 1.35m },
-                benefitSummary: "以攻換守：全隊格擋 +35%")
+                new() { PlayerAttackMultiplier = 0.72m, PlayerBlockMultiplier = 1.18m },
+                benefitSummary: "全隊格擋 +18%（攻擊 -28%）")
         ]),
 
-        BuildFamily("player_block_cut", "目標：秘密作戰", "雙面刃：棄盾強攻，降低格擋獲得但大幅提升攻擊傷害", ContractCategory.PlayerLimit,
+        BuildFamily("player_block_cut", "目標：秘密作戰", "雙面刃：大幅降低格擋獲得，換取小幅攻擊增傷（負面 ＞ 正面）", ContractCategory.PlayerLimit,
         [
             Tier("player_block_cut_1", "player_block_cut", "目標：秘密作戰 I",
-                "玩家獲得的格擋降低 10%。【雙面刃收益】玩家所有攻擊傷害提升 +12%！",
+                "玩家獲得的格擋降低 12%。【正收益】玩家所有攻擊傷害提升 +8%。",
                 ContractCategory.PlayerLimit, 1, 120,
-                new() { PlayerBlockMultiplier = 0.90m, PlayerAttackMultiplier = 1.12m },
-                benefitSummary: "棄盾強攻：全隊攻擊 +12%"),
+                new() { PlayerBlockMultiplier = 0.88m, PlayerAttackMultiplier = 1.08m },
+                benefitSummary: "全隊攻擊 +8%（格擋 -12%）"),
             Tier("player_block_cut_2", "player_block_cut", "目標：秘密作戰 II",
-                "玩家獲得的格擋降低 18%。【雙面刃收益】玩家所有攻擊傷害提升 +20%！",
+                "玩家獲得的格擋降低 20%。【正收益】玩家所有攻擊傷害提升 +12%。",
                 ContractCategory.PlayerLimit, 2, 280,
-                new() { PlayerBlockMultiplier = 0.82m, PlayerAttackMultiplier = 1.20m },
-                benefitSummary: "棄盾強攻：全隊攻擊 +20%"),
+                new() { PlayerBlockMultiplier = 0.80m, PlayerAttackMultiplier = 1.12m },
+                benefitSummary: "全隊攻擊 +12%（格擋 -20%）"),
             Tier("player_block_cut_3", "player_block_cut", "目標：秘密作戰 III",
-                "玩家獲得的格擋降低 28%。【雙面刃收益】玩家所有攻擊傷害提升 +30%！",
+                "玩家獲得的格擋降低 30%。【正收益】玩家所有攻擊傷害提升 +18%。",
                 ContractCategory.PlayerLimit, 3, 520,
-                new() { PlayerBlockMultiplier = 0.72m, PlayerAttackMultiplier = 1.30m },
-                benefitSummary: "棄盾強攻：全隊攻擊 +30%")
+                new() { PlayerBlockMultiplier = 0.70m, PlayerAttackMultiplier = 1.18m },
+                benefitSummary: "全隊攻擊 +18%（格擋 -30%）")
         ]),
 
-        BuildFamily("originium_fatigue", "源石環境：乏力", "節奏補償：首回合慢熱降攻，但第 2 回合大過牌並附戰勝賞金", ContractCategory.PlayerLimit,
+        BuildFamily("originium_fatigue", "源石環境：乏力", "節奏補償：首回合慢熱降攻，第 2 回合小幅補抽並附少量賞金", ContractCategory.PlayerLimit,
         [
             Tier("originium_fatigue_1", "originium_fatigue", "源石環境：乏力 I",
-                "玩家攻擊降低 8% 且第 1 回合抽牌 -1。【正收益】第 2 回合額外抽 +2 張牌，且戰勝 +15 金幣。",
+                "玩家攻擊降低 10% 且第 1 回合抽牌 -1。【正收益】第 2 回合額外抽 +1 張牌，且戰勝 +10 金幣。",
                 ContractCategory.PlayerLimit, 1, 120,
-                new() { PlayerAttackMultiplier = 0.92m, FirstTurnDrawPenalty = 1, PlayerSecondTurnBonusDraw = 2, VictoryBonusGold = 15 },
-                benefitSummary: "第 2 回合抽 +2 牌、戰勝 +15 金"),
+                new() { PlayerAttackMultiplier = 0.90m, FirstTurnDrawPenalty = 1, PlayerSecondTurnBonusDraw = 1, VictoryBonusGold = 10 },
+                benefitSummary: "第 2 回合抽 +1 牌、戰勝 +10 金"),
             Tier("originium_fatigue_2", "originium_fatigue", "源石環境：乏力 II",
-                "玩家攻擊降低 15% 且第 1 回合抽牌 -2。【正收益】第 2 回合額外抽 +2 張牌，且戰勝 +28 金幣。",
+                "玩家攻擊降低 18% 且第 1 回合抽牌 -2。【正收益】第 2 回合額外抽 +1 張牌，且戰勝 +18 金幣。",
                 ContractCategory.PlayerLimit, 2, 290,
-                new() { PlayerAttackMultiplier = 0.85m, FirstTurnDrawPenalty = 2, PlayerSecondTurnBonusDraw = 2, VictoryBonusGold = 28 },
-                benefitSummary: "第 2 回合抽 +2 牌、戰勝 +28 金")
+                new() { PlayerAttackMultiplier = 0.82m, FirstTurnDrawPenalty = 2, PlayerSecondTurnBonusDraw = 1, VictoryBonusGold = 18 },
+                benefitSummary: "第 2 回合抽 +1 牌、戰勝 +18 金")
         ]),
 
-        BuildFamily("originium_degrade", "源石環境：分解", "雙面刃：開場易傷降甲，但首回合額外回能並附戰後治療", ContractCategory.PlayerLimit,
+        BuildFamily("originium_degrade", "源石環境：分解", "雙面刃：降甲且開場易傷，僅換取首回合額外能量起動", ContractCategory.PlayerLimit,
         [
             Tier("originium_degrade_1", "originium_degrade", "源石環境：分解 I",
-                "玩家格擋降低 10% 且開場獲 1 層易傷。【雙面刃收益】第 1 回合全隊額外 +1 能量，且戰勝回復 +5 HP！",
+                "玩家格擋降低 12% 且開場獲 1 層易傷。【正收益】每場戰鬥第 1 回合全隊額外 +1 能量。",
                 ContractCategory.PlayerLimit, 1, 130,
-                new() { PlayerBlockMultiplier = 0.90m, PlayerStartPowers = [new(typeof(VulnerablePower), 1)], PlayerFirstTurnBonusEnergy = 1, VictoryBonusHeal = 5 },
-                benefitSummary: "首回合 +1 能量、戰勝 +5 HP"),
+                new() { PlayerBlockMultiplier = 0.88m, PlayerStartPowers = [new(typeof(VulnerablePower), 1)], PlayerFirstTurnBonusEnergy = 1 },
+                benefitSummary: "首回合全隊額外 +1 能量"),
             Tier("originium_degrade_2", "originium_degrade", "源石環境：分解 II",
-                "玩家格擋降低 20% 且開場獲 2 層易傷。【雙面刃收益】第 1 回合全隊額外 +1 能量，且戰勝回復 +9 HP！",
+                "玩家格擋降低 22% 且開場獲 2 層易傷。【正收益】每場戰鬥第 1 回合全隊額外 +1 能量。",
                 ContractCategory.PlayerLimit, 2, 300,
-                new() { PlayerBlockMultiplier = 0.80m, PlayerStartPowers = [new(typeof(VulnerablePower), 2)], PlayerFirstTurnBonusEnergy = 1, VictoryBonusHeal = 9 },
-                benefitSummary: "首回合 +1 能量、戰勝 +9 HP")
+                new() { PlayerBlockMultiplier = 0.78m, PlayerStartPowers = [new(typeof(VulnerablePower), 2)], PlayerFirstTurnBonusEnergy = 1 },
+                benefitSummary: "首回合全隊額外 +1 能量")
         ]),
 
-        BuildFamily("deep_infiltration", "目標：深度滲透", "節奏雙面刃：首回合延緩啟動，但第 2 回合爆發充能", ContractCategory.PlayerLimit,
+        BuildFamily("deep_infiltration", "目標：深度滲透", "節奏壓力：開戰延緩能量，第 2 回合給予少量過牌補償", ContractCategory.PlayerLimit,
         [
             Tier("deep_infiltration_1", "deep_infiltration", "目標：深度滲透 I",
-                "第 1 回合全隊失去 1 點能量。【雙面刃收益】第 2 回合開始全隊額外獲得 +1 點能量並多抽 1 張牌！",
+                "第 1 回合全隊失去 1 點能量。【正收益】第 2 回合開始全隊額外多抽 1 張牌。",
                 ContractCategory.PlayerLimit, 1, 130,
-                new() { FirstTurnEnergyPenalty = 1, PlayerSecondTurnBonusEnergy = 1, PlayerSecondTurnBonusDraw = 1 },
-                benefitSummary: "第 2 回合爆發 +1 能量、+1 抽牌"),
+                new() { FirstTurnEnergyPenalty = 1, PlayerSecondTurnBonusDraw = 1 },
+                benefitSummary: "第 2 回合額外抽 +1 張牌"),
             Tier("deep_infiltration_2", "deep_infiltration", "目標：深度滲透 II",
-                "第 1 與第 4 回合全隊各失去 1 點能量。【雙面刃收益】第 2 回合開始全隊額外獲得 +2 點能量並多抽 1 張牌！",
+                "第 1 與第 4 回合全隊各失去 1 點能量。【正收益】第 2 回合開始全隊額外獲得 +1 能量並多抽 1 張牌。",
                 ContractCategory.PlayerLimit, 2, 290,
-                new() { FirstTurnEnergyPenalty = 1, FourthTurnEnergyPenalty = 1, PlayerSecondTurnBonusEnergy = 2, PlayerSecondTurnBonusDraw = 1 },
-                benefitSummary: "第 2 回合爆發 +2 能量、+1 抽牌")
+                new() { FirstTurnEnergyPenalty = 1, FourthTurnEnergyPenalty = 1, PlayerSecondTurnBonusEnergy = 1, PlayerSecondTurnBonusDraw = 1 },
+                benefitSummary: "第 2 回合補 +1 能量、+1 抽牌")
         ]),
 
-        BuildFamily("strategic_dispatch", "目標：戰略調度", "雙面刃：限制疊能力／刷技能次數，但全面提升攻擊輸出", ContractCategory.PlayerLimit,
+        BuildFamily("strategic_dispatch", "目標：戰略調度", "上限回饋：單回合打滿能力／技能牌上限時，立刻回復 1 能量並抽 2 張牌", ContractCategory.PlayerLimit,
         [
             Tier("strategic_dispatch_1", "strategic_dispatch", "目標：戰略調度 I",
-                "每回合最多打出 2 張能力牌（Power）。【雙面刃收益】全體玩家攻擊傷害 +10%！",
+                "每回合最多打出 2 張能力牌（Power）。【觸發補償】當回合觸發上限（打滿第 2 張能力牌）時，立刻回復 +1 能量並抽 2 張牌（每回合限 1 次）！",
                 ContractCategory.PlayerLimit, 1, 120,
-                new() { MaxPowerCardsPerTurn = 2, PlayerAttackMultiplier = 1.10m },
-                benefitSummary: "全隊攻擊傷害 +10%"),
+                new() { MaxPowerCardsPerTurn = 2, StrategicDispatchTriggerEnergy = 1, StrategicDispatchTriggerDraw = 2 },
+                benefitSummary: "觸發限制時：立刻 +1 能量、抽 2 張牌"),
             Tier("strategic_dispatch_2", "strategic_dispatch", "目標：戰略調度 II",
-                "每回合最多打出 2 張能力牌與 5 張技能牌。【雙面刃收益】全體玩家攻擊傷害 +18%！",
+                "每回合最多打出 2 張能力牌與 5 張技能牌。【觸發補償】當回合觸發任一上限時，立刻回復 +1 能量並抽 2 張牌（每回合限 1 次）！",
                 ContractCategory.PlayerLimit, 2, 270,
-                new() { MaxPowerCardsPerTurn = 2, MaxSkillCardsPerTurn = 5, PlayerAttackMultiplier = 1.18m },
-                benefitSummary: "全隊攻擊傷害 +18%")
+                new() { MaxPowerCardsPerTurn = 2, MaxSkillCardsPerTurn = 5, StrategicDispatchTriggerEnergy = 1, StrategicDispatchTriggerDraw = 2 },
+                benefitSummary: "觸發限制時：立刻 +1 能量、抽 2 張牌")
         ]),
 
-        BuildFamily("covert_ops", "目標：隱秘行動", "節奏雙面刃：首回合藏鋒少抽，第 2 回合大爆發抽牌", ContractCategory.PlayerLimit,
+        BuildFamily("covert_ops", "目標：隱秘行動", "節奏補償：首回合少抽 1/2 張，第 2 回合小幅補抽 1 張", ContractCategory.PlayerLimit,
         [
             Tier("covert_ops_1", "covert_ops", "目標：隱秘行動 I",
-                "戰鬥第 1 回合抽牌 -1。【雙面刃收益】第 2 回合全隊額外抽 +2 張牌！",
+                "戰鬥第 1 回合抽牌 -1。【正收益】第 2 回合全隊額外抽 +1 張牌。",
                 ContractCategory.PlayerLimit, 1, 100,
-                new() { FirstTurnDrawPenalty = 1, PlayerSecondTurnBonusDraw = 2 },
-                benefitSummary: "第 2 回合額外抽 +2 張牌"),
+                new() { FirstTurnDrawPenalty = 1, PlayerSecondTurnBonusDraw = 1 },
+                benefitSummary: "第 2 回合額外抽 +1 張牌"),
             Tier("covert_ops_2", "covert_ops", "目標：隱秘行動 II",
-                "戰鬥第 1 回合抽牌 -2。【雙面刃收益】第 2 回合全隊額外抽 +3 張牌！",
+                "戰鬥第 1 回合抽牌 -2。【正收益】第 2 回合全隊額外抽 +1 張牌。",
                 ContractCategory.PlayerLimit, 2, 240,
-                new() { FirstTurnDrawPenalty = 2, PlayerSecondTurnBonusDraw = 3 },
-                benefitSummary: "第 2 回合額外抽 +3 張牌")
+                new() { FirstTurnDrawPenalty = 2, PlayerSecondTurnBonusDraw = 1 },
+                benefitSummary: "第 2 回合額外抽 +1 張牌")
         ]),
 
-        BuildFamily("heal_reduce", "目標：醫療封鎖", "雙面刃：治療效率降低，但換取更厚實的戰鬥格擋護盾", ContractCategory.PlayerLimit,
+        BuildFamily("heal_reduce", "目標：醫療封鎖", "雙面刃：大幅降低治療效率，換取小幅格擋強化（負面 ＞ 正面）", ContractCategory.PlayerLimit,
         [
             Tier("heal_reduce_1", "heal_reduce", "目標：醫療封鎖 I",
-                "營火與戰鬥中的所有治療降低 15%。【雙面刃收益】全體玩家格擋值提升 +12%！",
+                "營火與戰鬥中的所有治療降低 18%。【正收益】全體玩家格擋值提升 +8%。",
                 ContractCategory.PlayerLimit, 1, 100,
-                new() { HealMultiplier = 0.85m, PlayerBlockMultiplier = 1.12m },
-                benefitSummary: "棄療換盾：全隊格擋 +12%"),
+                new() { HealMultiplier = 0.82m, PlayerBlockMultiplier = 1.08m },
+                benefitSummary: "全隊格擋 +8%（治療 -18%）"),
             Tier("heal_reduce_2", "heal_reduce", "目標：醫療封鎖 II",
-                "營火與戰鬥中的所有治療降低 25%。【雙面刃收益】全體玩家格擋值提升 +20%！",
+                "營火與戰鬥中的所有治療降低 30%。【正收益】全體玩家格擋值提升 +12%。",
                 ContractCategory.PlayerLimit, 2, 230,
-                new() { HealMultiplier = 0.75m, PlayerBlockMultiplier = 1.20m },
-                benefitSummary: "棄療換盾：全隊格擋 +20%"),
+                new() { HealMultiplier = 0.70m, PlayerBlockMultiplier = 1.12m },
+                benefitSummary: "全隊格擋 +12%（治療 -30%）"),
             Tier("heal_reduce_3", "heal_reduce", "目標：醫療封鎖 III",
-                "營火與戰鬥中的所有治療降低 40%。【雙面刃收益】全體玩家格擋值提升 +30%！",
+                "營火與戰鬥中的所有治療降低 45%。【正收益】全體玩家格擋值提升 +18%。",
                 ContractCategory.PlayerLimit, 3, 440,
-                new() { HealMultiplier = 0.60m, PlayerBlockMultiplier = 1.30m },
-                benefitSummary: "棄療換盾：全隊格擋 +30%")
+                new() { HealMultiplier = 0.55m, PlayerBlockMultiplier = 1.18m },
+                benefitSummary: "全隊格擋 +18%（治療 -45%）")
         ]),
 
-        // === 3. 經濟緊縮類（全數補齊補償與資源交換收益） ===
-        BuildFamily("nutritious_ration", "目標：營養工作餐", "高正回饋詞條：大幅強化敵人血量，但戰勝後全隊高額回血與金幣", ContractCategory.Economy,
+        // === 3. 經濟緊縮類（移除不平衡的戰勝回血，改為純經濟或成長型正回饋） ===
+        BuildFamily("nutritious_ration", "目標：營養工作餐", "長線成長回饋：大幅強化敵人血量，每場戰勝永久增加全隊最大生命上限", ContractCategory.Economy,
         [
             Tier("nutritious_ration_1", "nutritious_ration", "目標：營養工作餐 I",
-                "所有敵人最大生命額外 +18%；【高正收益】每場戰鬥勝利後，全體玩家額外回復 6 點生命並獲得 +15 金幣！",
+                "所有敵人最大生命額外 +18%；【成長收益】每場戰鬥勝利後，全體玩家最大生命上限永久 +1！",
                 ContractCategory.Economy, 1, 130,
-                new() { EnemyHpBonus = 0.18m, NutritiousVictoryHeal = 6, NutritiousVictoryGold = 15 },
-                benefitSummary: "戰勝全隊 +6 HP、+15 金幣"),
+                new() { EnemyHpBonus = 0.18m, NutritiousVictoryMaxHp = 1 },
+                benefitSummary: "戰勝後全隊最大生命上限 +1"),
             Tier("nutritious_ration_2", "nutritious_ration", "目標：營養工作餐 II",
-                "所有敵人最大生命額外 +32%；【高正收益】每場戰鬥勝利後，全體玩家額外回復 10 點生命並獲得 +30 金幣！",
+                "所有敵人最大生命額外 +32%；【成長收益】每場戰鬥勝利後，全體玩家最大生命上限永久 +2！",
                 ContractCategory.Economy, 2, 290,
-                new() { EnemyHpBonus = 0.32m, NutritiousVictoryHeal = 10, NutritiousVictoryGold = 30 },
-                benefitSummary: "戰勝全隊 +10 HP、+30 金幣")
+                new() { EnemyHpBonus = 0.32m, NutritiousVictoryMaxHp = 2 },
+                benefitSummary: "戰勝後全隊最大生命上限 +2")
         ]),
 
-        BuildFamily("shop_tax", "目標：物資管制", "戰備補償：商店變貴，但改發前線開戰護甲與戰勝補給回血", ContractCategory.Economy,
+        BuildFamily("shop_tax", "目標：物資管制", "方舟經濟指標：調漲商店內所有商品的售價", ContractCategory.Economy,
         [
             Tier("shop_tax_1", "shop_tax", "目標：物資管制 I",
-                "商店商品價格 +15%。【正收益】每場開戰全隊獲得 +5 護甲，戰勝回復 +4 HP。",
+                "商店中所有商品價格 +15%。",
                 ContractCategory.Economy, 1, 100,
-                new() { ShopPriceMultiplier = 1.15m, PlayerCombatStartBonusBlock = 5, VictoryBonusHeal = 4 },
-                benefitSummary: "開戰 +5 護甲、戰勝 +4 HP"),
+                new() { ShopPriceMultiplier = 1.15m }),
             Tier("shop_tax_2", "shop_tax", "目標：物資管制 II",
-                "商店商品價格 +30%。【正收益】每場開戰全隊獲得 +9 護甲，戰勝回復 +7 HP。",
+                "商店中所有商品價格 +30%。",
                 ContractCategory.Economy, 2, 220,
-                new() { ShopPriceMultiplier = 1.30m, PlayerCombatStartBonusBlock = 9, VictoryBonusHeal = 7 },
-                benefitSummary: "開戰 +9 護甲、戰勝 +7 HP"),
+                new() { ShopPriceMultiplier = 1.30m }),
             Tier("shop_tax_3", "shop_tax", "目標：物資管制 III",
-                "商店商品價格 +45%。【正收益】每場開戰全隊獲得 +14 護甲，戰勝回復 +10 HP。",
+                "商店中所有商品價格 +45%。",
                 ContractCategory.Economy, 3, 420,
-                new() { ShopPriceMultiplier = 1.45m, PlayerCombatStartBonusBlock = 14, VictoryBonusHeal = 10 },
-                benefitSummary: "開戰 +14 護甲、戰勝 +10 HP")
+                new() { ShopPriceMultiplier = 1.45m })
         ]),
 
-        BuildFamily("gold_cut", "目標：預算緊縮", "戰備補償：金幣收入縮減，但開戰額外過牌並附戰勝續航", ContractCategory.Economy,
+        BuildFamily("gold_cut", "目標：預算緊縮", "方舟經濟指標：減少戰鬥與事件中獲得的金幣數量", ContractCategory.Economy,
         [
             Tier("gold_cut_1", "gold_cut", "目標：預算緊縮 I",
-                "獲得金幣減少 15%。【正收益】首回合全隊多抽 1 張牌，且戰勝回復 +4 HP。",
+                "獲得的金幣減少 15%（四捨五入）。",
                 ContractCategory.Economy, 1, 100,
-                new() { GoldMultiplier = 0.85m, PlayerFirstTurnBonusDraw = 1, VictoryBonusHeal = 4 },
-                benefitSummary: "首回合抽 +1 牌、戰勝 +4 HP"),
+                new() { GoldMultiplier = 0.85m }),
             Tier("gold_cut_2", "gold_cut", "目標：預算緊縮 II",
-                "獲得金幣減少 25%。【正收益】首回合全隊多抽 1 張牌，且戰勝回復 +7 HP。",
+                "獲得的金幣減少 25%（四捨五入）。",
                 ContractCategory.Economy, 2, 230,
-                new() { GoldMultiplier = 0.75m, PlayerFirstTurnBonusDraw = 1, VictoryBonusHeal = 7 },
-                benefitSummary: "首回合抽 +1 牌、戰勝 +7 HP"),
+                new() { GoldMultiplier = 0.75m }),
             Tier("gold_cut_3", "gold_cut", "目標：預算緊縮 III",
-                "獲得金幣減少 38%。【正收益】首回合全隊多抽 2 張牌，且戰勝回復 +10 HP。",
+                "獲得的金幣減少 38%（四捨五入）。",
                 ContractCategory.Economy, 3, 430,
-                new() { GoldMultiplier = 0.62m, PlayerFirstTurnBonusDraw = 2, VictoryBonusHeal = 10 },
-                benefitSummary: "首回合抽 +2 牌、戰勝 +10 HP")
+                new() { GoldMultiplier = 0.62m })
         ]),
 
-        BuildFamily("reward_card_cut", "目標：情報封鎖", "雙面刃：戰利品選牌減少，改為發放高額戰勝現金賞金", ContractCategory.Economy,
+        BuildFamily("reward_card_cut", "目標：情報封鎖", "雙面刃：戰利品選牌減少，改為發放戰勝現金賞金", ContractCategory.Economy,
         [
             Tier("reward_card_cut_2", "reward_card_cut", "目標：情報封鎖 II",
-                "戰後卡牌獎勵選項 -1（至少 1 張）。【雙面刃收益】每場戰勝額外獲得 +22 金幣！",
+                "戰後卡牌獎勵選項 -1（至少 1 張）。【正收益】每場戰勝額外獲得 +16 金幣。",
                 ContractCategory.Economy, 2, 260,
-                new() { RewardCardReduction = 1, VictoryBonusGold = 22 },
-                benefitSummary: "戰勝額外金幣 +22"),
+                new() { RewardCardReduction = 1, VictoryBonusGold = 16 },
+                benefitSummary: "戰勝額外金幣 +16"),
             Tier("reward_card_cut_3", "reward_card_cut", "目標：情報封鎖 III",
-                "戰後卡牌獎勵選項 -2（至少 1 張）。【雙面刃收益】每場戰勝額外獲得 +40 金幣！",
+                "戰後卡牌獎勵選項 -2（至少 1 張）。【正收益】每場戰勝額外獲得 +30 金幣。",
                 ContractCategory.Economy, 3, 480,
-                new() { RewardCardReduction = 2, VictoryBonusGold = 40 },
-                benefitSummary: "戰勝額外金幣 +40")
+                new() { RewardCardReduction = 2, VictoryBonusGold = 30 },
+                benefitSummary: "戰勝額外金幣 +30")
         ]),
 
         // === 4. 特殊規則類 ===
-        BuildFamily("rugged_terrain", "環境：險峻地勢", "手牌空間解謎＋正回饋：每回合塞入【險峻地塊】，推至最左或最右即消耗補甲", ContractCategory.SpecialRule,
+        BuildFamily("rugged_terrain", "環境：險峻地勢", "手牌空間解謎＋正回饋：每回合塞入【險峻地塊】，出牌推至最左或最右即消耗補甲", ContractCategory.SpecialRule,
         [
             Tier("rugged_terrain_1", "rugged_terrain", "環境：險峻地勢 I",
-                "每回合於手牌隨機位置塞入 1 張【險峻地塊】（不可打出、保留）。位於手牌最左或最右時自動消耗並賦予玩家 2 點護甲！",
+                "每回合抽牌後於手牌插入 1 張【險峻地塊】（不可打出、保留）。於玩家回合打牌／操牌將其移至手牌最左或最右側時自動消耗並獲得 2 點護甲！",
                 ContractCategory.SpecialRule, 1, 150,
                 new() { RuggedTerrainPerTurn = 1 },
-                benefitSummary: "地塊推至邊界自動消耗並 +2 護甲"),
+                benefitSummary: "打牌推至邊界自動消耗並 +2 護甲"),
             Tier("rugged_terrain_2", "rugged_terrain", "環境：險峻地勢 II",
-                "每回合於手牌隨機位置塞入 1 張【險峻地塊】（第 1、4、7...回合額外多塞 1 張）。位於手牌最左或最右時自動消耗並賦予玩家 2 點護甲！",
+                "每回合於手牌插入 1 張【險峻地塊】（第 1、4、7...回合額外多塞 1 張）。於玩家回合將其移至手牌最左或最右側時自動消耗，每消耗 1 張獲得 2 點護甲！",
                 ContractCategory.SpecialRule, 2, 330,
                 new() { RuggedTerrainPerTurn = 1, RuggedTerrainExtraCycleBonus = 1 },
                 benefitSummary: "每消耗 1 張地塊即獲得 +2 護甲")
         ], PreviewIconFile: "power_terrain.png"),
 
-        BuildFamily("piercing_bolts", "目標：穿甲弩箭", "可破解＋正回饋：敵方攻擊穿透部分格擋，但高單傷反擊可補甲", ContractCategory.SpecialRule,
+        BuildFamily("piercing_bolts", "目標：穿甲弩箭", "破甲專精＋正回饋：敵方對帶有護甲的玩家傷害提高（意圖即時顯示），高單傷反擊可補甲", ContractCategory.SpecialRule,
         [
             Tier("piercing_bolts_1", "piercing_bolts", "目標：穿甲弩箭 I",
-                "全體敵人開場獲【穿甲弩箭 15%】：被擋傷害的 15% 穿透扣血；【正收益】玩家單次攻擊 ≥15 傷害時獲得 3 點護甲！",
+                "全體敵人開場獲【穿甲弩箭 +25%】：攻擊帶有護甲（Block > 0）的玩家時傷害提高 25%（敵方意圖即時顯示變化）；【正收益】玩家單次攻擊 ≥15 傷害時獲得 3 點護甲！",
                 ContractCategory.SpecialRule, 1, 150,
-                new() { EnemyStartPowers = [new(typeof(PiercingBoltsPower), 15)] },
+                new() { EnemyStartPowers = [new(typeof(PiercingBoltsPower), 25)] },
                 benefitSummary: "單傷 ≥15 反擊時 +3 護甲"),
             Tier("piercing_bolts_2", "piercing_bolts", "目標：穿甲弩箭 II",
-                "全體敵人開場獲【穿甲弩箭 25%】：被擋傷害的 25% 穿透扣血；【正收益】玩家單次攻擊 ≥15 傷害時獲得 5 點護甲！",
+                "全體敵人開場獲【穿甲弩箭 +40%】：攻擊帶有護甲（Block > 0）的玩家時傷害提高 40%（敵方意圖即時顯示變化）；【正收益】玩家單次攻擊 ≥15 傷害時獲得 5 點護甲！",
                 ContractCategory.SpecialRule, 2, 340,
-                new() { EnemyStartPowers = [new(typeof(PiercingBoltsPower), 25)] },
+                new() { EnemyStartPowers = [new(typeof(PiercingBoltsPower), 40)] },
                 benefitSummary: "單傷 ≥15 反擊時 +5 護甲")
         ], PreviewIconFile: "power_piercing.png"),
 
-        BuildFamily("low_visibility", "環境：低能見度", "雙面刃：隱藏敵方意圖，但大幅強化我方防禦與戰後回復", ContractCategory.SpecialRule,
+        BuildFamily("low_visibility", "環境：低能見度", "雙面刃：隱藏敵方意圖，換取全隊小幅防禦格擋加成", ContractCategory.SpecialRule,
         [
             Tier("low_visibility_3", "low_visibility", "環境：低能見度 III",
-                "隱藏所有敵人的行動意圖（顯示為 ?）。【雙面刃收益】全隊格擋值 +25%，且每場戰勝額外回復 +8 HP！",
+                "隱藏所有敵人的行動意圖（顯示為 ?）。【正收益】全隊卡牌格擋值 +15%。",
                 ContractCategory.SpecialRule, 3, 560,
-                new() { HideEnemyIntents = true, PlayerBlockMultiplier = 1.25m, VictoryBonusHeal = 8 },
-                benefitSummary: "全隊格擋 +25%、戰勝 +8 HP")
+                new() { HideEnemyIntents = true, PlayerBlockMultiplier = 1.15m },
+                benefitSummary: "全隊格擋 +15%")
         ]),
 
-        BuildFamily("inefficiency", "目標：效率低下", "雙面刃：洗牌塞入【暈眩】，但每次洗牌立刻抽牌並回復能量", ContractCategory.SpecialRule,
+        BuildFamily("inefficiency", "目標：效率低下", "雙面刃：洗牌塞入【暈眩】，每次洗牌僅補償多抽 1 張牌", ContractCategory.SpecialRule,
         [
             Tier("inefficiency_1", "inefficiency", "目標：效率低下 I",
-                "洗牌時往棄牌堆加入 1 張【暈眩】。【雙面刃收益】每次洗牌立刻抽 1 張牌並回復 +1 能量！",
+                "洗牌時往棄牌堆加入 1 張【暈眩】。【正收益】每次洗牌立刻多抽 1 張牌。",
                 ContractCategory.SpecialRule, 1, 130,
-                new() { ShuffleDazedCount = 1, ShuffleBonusDraw = 1, ShuffleBonusEnergy = 1 },
-                benefitSummary: "洗牌立刻抽 +1 牌、回 +1 能量"),
+                new() { ShuffleDazedCount = 1, ShuffleBonusDraw = 1 },
+                benefitSummary: "洗牌立刻多抽 +1 張牌"),
             Tier("inefficiency_2", "inefficiency", "目標：效率低下 II",
-                "洗牌時往棄牌堆加入 2 張【暈眩】。【雙面刃收益】每次洗牌立刻抽 2 張牌並回復 +1 能量！",
+                "洗牌時往棄牌堆加入 2 張【暈眩】。【正收益】每次洗牌立刻多抽 1 張牌。",
                 ContractCategory.SpecialRule, 2, 300,
-                new() { ShuffleDazedCount = 2, ShuffleBonusDraw = 2, ShuffleBonusEnergy = 1 },
-                benefitSummary: "洗牌立刻抽 +2 牌、回 +1 能量")
+                new() { ShuffleDazedCount = 2, ShuffleBonusDraw = 1 },
+                benefitSummary: "洗牌立刻多抽 +1 張牌")
         ]),
 
-        BuildFamily("card_play_cap", "環境：交戰區", "雙面刃：限制單回合出牌張數，但單張攻擊傷害大幅強化（重牌流）", ContractCategory.SpecialRule,
+        BuildFamily("card_play_cap", "環境：交戰區", "高報酬雙面刃：限制單回合出牌張數，大幅強化全隊攻擊與格擋（精銳重牌流）", ContractCategory.SpecialRule,
         [
             Tier("card_play_cap_1", "card_play_cap", "環境：交戰區 I",
-                "每回合最多打出 10 張牌。【雙面刃收益】全體玩家攻擊傷害 +8%！",
+                "每回合最多打出 10 張牌。【雙面刃收益】全體玩家攻擊與格擋皆提升 +12%！",
                 ContractCategory.SpecialRule, 1, 130,
-                new() { PlayerStartPowers = [new(typeof(TempoShacklePower), 10)], PlayerAttackMultiplier = 1.08m },
-                benefitSummary: "重牌紅利：全隊攻擊 +8%"),
+                new() { PlayerStartPowers = [new(typeof(TempoShacklePower), 10)], PlayerAttackMultiplier = 1.12m, PlayerBlockMultiplier = 1.12m },
+                benefitSummary: "精銳重牌紅利：攻防雙加 +12%"),
             Tier("card_play_cap_2", "card_play_cap", "環境：交戰區 II",
-                "每回合最多打出 8 張牌。【雙面刃收益】全體玩家攻擊傷害 +14%！",
+                "每回合最多打出 8 張牌。【雙面刃收益】全體玩家攻擊與格擋皆提升 +22%！",
                 ContractCategory.SpecialRule, 2, 300,
-                new() { PlayerStartPowers = [new(typeof(TempoShacklePower), 8)], PlayerAttackMultiplier = 1.14m },
-                benefitSummary: "重牌紅利：全隊攻擊 +14%"),
+                new() { PlayerStartPowers = [new(typeof(TempoShacklePower), 8)], PlayerAttackMultiplier = 1.22m, PlayerBlockMultiplier = 1.22m },
+                benefitSummary: "精銳重牌紅利：攻防雙加 +22%"),
             Tier("card_play_cap_3", "card_play_cap", "環境：交戰區 III",
-                "每回合最多打出 6 張牌。【雙面刃收益】全體玩家攻擊傷害 +22%！",
+                "每回合最多打出 6 張牌。【雙面刃收益】全體玩家攻擊與格擋皆提升 +35%！",
                 ContractCategory.SpecialRule, 3, 550,
-                new() { PlayerStartPowers = [new(typeof(TempoShacklePower), 6)], PlayerAttackMultiplier = 1.22m },
-                benefitSummary: "重牌紅利：全隊攻擊 +22%")
+                new() { PlayerStartPowers = [new(typeof(TempoShacklePower), 6)], PlayerAttackMultiplier = 1.35m, PlayerBlockMultiplier = 1.35m },
+                benefitSummary: "精銳重牌紅利：攻防雙加 +35%")
         ], PreviewIconFile: "power_card_cap.png"),
 
-        BuildFamily("last_line", "目標：最後防線", "雙面刃防線檢定：被破甲會強化敵人，但每回合自動補給防線護甲", ContractCategory.SpecialRule,
+        BuildFamily("last_line", "目標：最後防線", "防線檢定：被破甲強化敵人；開局給予會隨回合遞減歸零的【覆甲】守護前期", ContractCategory.SpecialRule,
         [
             Tier("last_line_2", "last_line", "目標：最後防線 II",
-                "受敵方破甲傷害時所有存活敵人 +1 力量。【雙面刃收益】全體玩家每回合開始自動獲得 +5 護甲！",
+                "受敵方破甲傷害時所有存活敵人 +1 力量。【正收益】開戰全隊獲得 8 層【覆甲】（每回合補甲並逐回合遞減歸零）。",
                 ContractCategory.SpecialRule, 2, 290,
-                new() { LastLinePenaltyStrength = 1, PlayerTurnStartBonusBlock = 5 },
-                benefitSummary: "每回合開始全隊自動 +5 護甲"),
+                new() { LastLinePenaltyStrength = 1, PlayerStartPowers = [new(typeof(PlatingPower), 8)] },
+                benefitSummary: "開戰全隊獲得 8 層【覆甲】（遞減歸零）"),
             Tier("last_line_3", "last_line", "目標：最後防線 III",
-                "受敵方破甲傷害時所有存活敵人 +1 力量與 4 × 人數 護甲。【雙面刃收益】全體玩家每回合開始自動獲得 +8 護甲！",
+                "受敵方破甲傷害時所有存活敵人 +1 力量與 4 × 人數 護甲。【正收益】開戰全隊獲得 8 層【覆甲】（每回合補甲並逐回合遞減歸零）。",
                 ContractCategory.SpecialRule, 3, 540,
-                new() { LastLinePenaltyStrength = 1, LastLinePenaltyBlock = 4, PlayerTurnStartBonusBlock = 8 },
-                benefitSummary: "每回合開始全隊自動 +8 護甲")
+                new() { LastLinePenaltyStrength = 1, LastLinePenaltyBlock = 4, PlayerStartPowers = [new(typeof(PlatingPower), 8)] },
+                benefitSummary: "開戰全隊獲得 8 層【覆甲】（遞減歸零）")
         ]),
 
-        BuildFamily("enemy_multihit", "目標：反集群", "雙面刃：敵方多段連擊段數增加，但我方開場自動披上荊棘反傷", ContractCategory.SpecialRule,
+        BuildFamily("enemy_multihit", "目標：反集群", "雙面刃：敵方多段連擊段數增加，我方開場獲少量荊棘反傷", ContractCategory.SpecialRule,
         [
             Tier("enemy_multihit_1", "enemy_multihit", "目標：反集群 I",
-                "敵人多段攻擊段數 +1。【雙面刃收益】全體玩家開場獲得 2 層荊棘（反制連擊）！",
+                "敵人多段攻擊段數 +1。【正收益】全體玩家開場獲得 1 層荊棘。",
                 ContractCategory.SpecialRule, 1, 190,
-                new() { EnemyStartPowers = [new(typeof(MultiHitOverloadPower), 1)], PlayerStartPowers = [new(typeof(ThornsPower), 2)] },
-                benefitSummary: "開戰全隊獲 2 層荊棘反傷"),
+                new() { EnemyStartPowers = [new(typeof(MultiHitOverloadPower), 1)], PlayerStartPowers = [new(typeof(ThornsPower), 1)] },
+                benefitSummary: "開戰全隊獲 1 層荊棘"),
             Tier("enemy_multihit_2", "enemy_multihit", "目標：反集群 II",
-                "敵人多段攻擊段數 +2。【雙面刃收益】全體玩家開場獲得 4 層荊棘（反制連擊）！",
+                "敵人多段攻擊段數 +2。【正收益】全體玩家開場獲得 2 層荊棘。",
                 ContractCategory.SpecialRule, 2, 420,
-                new() { EnemyStartPowers = [new(typeof(MultiHitOverloadPower), 2)], PlayerStartPowers = [new(typeof(ThornsPower), 4)] },
-                benefitSummary: "開戰全隊獲 4 層荊棘反傷")
+                new() { EnemyStartPowers = [new(typeof(MultiHitOverloadPower), 2)], PlayerStartPowers = [new(typeof(ThornsPower), 2)] },
+                benefitSummary: "開戰全隊獲 2 層荊棘")
         ], PreviewIconFile: "power_multi_hit.png"),
 
-        BuildFamily("enemy_artifact", "目標：抗性塗層", "雙面刃：敵我雙方開戰同時獲得人工製品免疫負面狀態", ContractCategory.SpecialRule,
+        BuildFamily("enemy_artifact", "目標：抗性塗層", "雙面刃：敵方開場獲人工製品，我方同步獲得 1 層人工製品", ContractCategory.SpecialRule,
         [
             Tier("enemy_artifact_1", "enemy_artifact", "目標：抗性塗層 I",
-                "開戰全體敵人獲 1 層人工製品。【雙面刃收益】全體玩家開戰同時獲得 1 層人工製品！",
+                "開戰全體敵人獲 1 層人工製品。【正收益】全體玩家開戰獲 1 層人工製品。",
                 ContractCategory.SpecialRule, 1, 100,
                 new() { EnemyStartPowers = [new(typeof(ArtifactPower), 1)], PlayerStartPowers = [new(typeof(ArtifactPower), 1)] },
-                benefitSummary: "開戰全隊同步 +1 人工製品"),
+                benefitSummary: "開戰全隊 +1 人工製品"),
             Tier("enemy_artifact_2", "enemy_artifact", "目標：抗性塗層 II",
-                "開戰全體敵人獲 2 層人工製品。【雙面刃收益】全體玩家開戰同時獲得 2 層人工製品！",
+                "開戰全體敵人獲 2 層人工製品。【正收益】全體玩家開戰獲 1 層人工製品。",
                 ContractCategory.SpecialRule, 2, 240,
-                new() { EnemyStartPowers = [new(typeof(ArtifactPower), 2)], PlayerStartPowers = [new(typeof(ArtifactPower), 2)] },
-                benefitSummary: "開戰全隊同步 +2 人工製品")
+                new() { EnemyStartPowers = [new(typeof(ArtifactPower), 2)], PlayerStartPowers = [new(typeof(ArtifactPower), 1)] },
+                benefitSummary: "開戰全隊 +1 人工製品（敵 +2）")
         ]),
 
-        BuildFamily("enemy_thorns", "目標：荊棘裝甲", "戰備補償：敵人開場獲荊棘反傷，但我方開局加盾並附戰勝賞金", ContractCategory.SpecialRule,
+        BuildFamily("enemy_thorns", "目標：荊棘裝甲", "基礎規則：敵人開場獲得荊棘反傷", ContractCategory.SpecialRule,
         [
             Tier("enemy_thorns_1", "enemy_thorns", "目標：荊棘裝甲 I",
-                "開戰全體敵人獲 1 層荊棘。【正收益】全體玩家開戰 +8 護甲，且戰勝額外獲得 +12 金幣。",
+                "每場戰鬥開始時，所有敵人獲得 1 層荊棘。",
                 ContractCategory.SpecialRule, 1, 100,
-                new() { EnemyStartPowers = [new(typeof(ThornsPower), 1)], PlayerCombatStartBonusBlock = 8, VictoryBonusGold = 12 },
-                benefitSummary: "開戰 +8 護甲、戰勝 +12 金幣"),
+                new() { EnemyStartPowers = [new(typeof(ThornsPower), 1)] }),
             Tier("enemy_thorns_2", "enemy_thorns", "目標：荊棘裝甲 II",
-                "開戰全體敵人獲 2 層荊棘。【正收益】全體玩家開戰 +14 護甲，且戰勝額外獲得 +22 金幣。",
+                "每場戰鬥開始時，所有敵人獲得 2 層荊棘。",
                 ContractCategory.SpecialRule, 2, 240,
-                new() { EnemyStartPowers = [new(typeof(ThornsPower), 2)], PlayerCombatStartBonusBlock = 14, VictoryBonusGold = 22 },
-                benefitSummary: "開戰 +14 護甲、戰勝 +22 金幣")
+                new() { EnemyStartPowers = [new(typeof(ThornsPower), 2)] })
         ]),
 
         BuildFamily("enemy_bloodthirst", "目標：嗜血反撲", "雙面刃：敵人破甲吸血，但我方戰勝後同樣奪取回血續航", ContractCategory.SpecialRule,
@@ -1475,6 +1461,19 @@ public sealed class ContractRunState
     [JsonIgnore]
     public decimal CombatMaxHpReductionFraction =>
         Math.Clamp(ActiveDefinitions.Sum(d => d.Effects.CombatMaxHpReductionFraction), 0m, 0.75m);
+
+    [JsonIgnore]
+    public decimal EnemyCombatMaxHpReductionFraction =>
+        Math.Clamp(ActiveDefinitions.Sum(d => d.Effects.EnemyCombatMaxHpReductionFraction), 0m, 0.50m);
+
+    [JsonIgnore]
+    public int StrategicDispatchTriggerEnergy => ActiveDefinitions.Sum(d => d.Effects.StrategicDispatchTriggerEnergy);
+
+    [JsonIgnore]
+    public int StrategicDispatchTriggerDraw => ActiveDefinitions.Sum(d => d.Effects.StrategicDispatchTriggerDraw);
+
+    [JsonIgnore]
+    public int NutritiousVictoryMaxHp => ActiveDefinitions.Sum(d => d.Effects.NutritiousVictoryMaxHp);
 
     [JsonIgnore]
     public int NervousImpairmentBurstDamage => ActiveDefinitions.Sum(d => d.Effects.NervousImpairmentBurstDamage);

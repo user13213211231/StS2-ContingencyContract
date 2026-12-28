@@ -43,6 +43,8 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
     private readonly HashSet<ulong> _firstBlockUsedThisTurn = new();
     private readonly HashSet<ulong> _guardRingUsedThisTurn = new();
     private readonly HashSet<ulong> _enemyBreakEnergyUsedThisTurn = new();
+    private readonly HashSet<ulong> _strategicDispatchRewardedThisTurn = new();
+    private bool _playerTurnActive;
 
     private static readonly MethodInfo? GenericApplyManyMethod =
         typeof(PowerCmd)
@@ -75,6 +77,8 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         _instance._firstBlockUsedThisTurn.Clear();
         _instance._guardRingUsedThisTurn.Clear();
         _instance._enemyBreakEnergyUsedThisTurn.Clear();
+        _instance._strategicDispatchRewardedThisTurn.Clear();
+        _instance._playerTurnActive = false;
     }
 
     private void ResetTurnCardCounters()
@@ -86,6 +90,7 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         _firstBlockUsedThisTurn.Clear();
         _guardRingUsedThisTurn.Clear();
         _enemyBreakEnergyUsedThisTurn.Clear();
+        _strategicDispatchRewardedThisTurn.Clear();
     }
 
     private static Player? ResolveOwningPlayer(Creature? creature)
@@ -448,7 +453,7 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
 
         if (contracts.TopSecretFlatBlockPenalty > 0)
         {
-            additive += block >= 12m
+            additive += block >= 9m
                 ? contracts.TopSecretFlatBlockPenalty
                 : -contracts.TopSecretFlatBlockPenalty;
         }
@@ -544,9 +549,35 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         if (card == null || owner == null || !owner.Creature.IsAlive) return;
 
         IRunState? runState = owner.RunState ?? CurrentRunState;
-        if (runState == null || !Entry.TryGetContractState(runState, out ContractRunState? contracts) || contracts == null)
+        if (!Entry.TryGetContractState(runState, out ContractRunState? contracts) || contracts == null)
         {
             return;
+        }
+
+        // 目標：戰略調度 — 觸發單回合能力／技能上限當下，立刻回復能量並抽牌（每回合限 1 次）
+        if ((contracts.StrategicDispatchTriggerEnergy > 0 || contracts.StrategicDispatchTriggerDraw > 0) &&
+            !_strategicDispatchRewardedThisTurn.Contains(owner.NetId))
+        {
+            bool hitPowerCap = card.Type == CardType.Power &&
+                               contracts.MaxPowerCardsPerTurn > 0 &&
+                               _powerCardsPlayedThisTurn.GetValueOrDefault(owner.NetId) >= contracts.MaxPowerCardsPerTurn;
+            bool hitSkillCap = card.Type == CardType.Skill &&
+                               contracts.MaxSkillCardsPerTurn > 0 &&
+                               _skillCardsPlayedThisTurn.GetValueOrDefault(owner.NetId) >= contracts.MaxSkillCardsPerTurn;
+
+            if (hitPowerCap || hitSkillCap)
+            {
+                _strategicDispatchRewardedThisTurn.Add(owner.NetId);
+                if (contracts.StrategicDispatchTriggerEnergy > 0)
+                {
+                    await PlayerCmd.GainEnergy(contracts.StrategicDispatchTriggerEnergy, owner);
+                }
+
+                if (contracts.StrategicDispatchTriggerDraw > 0)
+                {
+                    await CardPileCmd.Draw(choiceContext, contracts.StrategicDispatchTriggerDraw, owner);
+                }
+            }
         }
 
         CollectibleAggregate col = contracts.GetPlayerCollectibles(owner.NetId);
@@ -604,7 +635,7 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         if (player != null && contracts != null)
         {
             CollectibleAggregate col = contracts.GetPlayerCollectibles(player.NetId);
-            result += col.EffectiveMaxEnergyBonus;
+            result += col.GetEffectiveMaxEnergyBonus(player.Creature.CurrentHp, player.Creature.MaxHp);
         }
 
         return result;
@@ -665,11 +696,34 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
 
             if (contracts.RhineEngineerHealPercent > 0)
             {
-                var engCandidates = enemies.Where(e => e != heraldTarget).ToList();
-                Creature engTarget = engCandidates.Count > 0
-                    ? engCandidates[pickRng.Next(engCandidates.Count)]
-                    : enemies[0];
-                await PowerCmd.Apply<RhineEngineerPower>(choiceContext, engTarget, contracts.RhineEngineerHealPercent, null, null);
+                if (enemies.Count >= 2)
+                {
+                    var engCandidates = enemies.Where(e => e != heraldTarget).ToList();
+                    Creature engTarget = engCandidates.Count > 0
+                        ? engCandidates[pickRng.Next(engCandidates.Count)]
+                        : enemies[0];
+                    await PowerCmd.Apply<RhineEngineerPower>(choiceContext, engTarget, contracts.RhineEngineerHealPercent, null, null);
+                }
+                else
+                {
+                    int soloStr = contracts.RhineEngineerHealPercent >= 14 ? 2 : 1;
+                    await PowerCmd.Apply<StrengthPower>(choiceContext, enemies[0], soloStr, null, null);
+                }
+            }
+
+            // 源石環境：侵蝕 — 敵方戰鬥中最大生命同步降低（降幅低於我方）
+            if (contracts.EnemyCombatMaxHpReductionFraction > 0m)
+            {
+                decimal enemyKeepRatio = 1m - contracts.EnemyCombatMaxHpReductionFraction;
+                foreach (Creature enemy in enemies)
+                {
+                    int reducedMax = Math.Max(1, (int)DifficultyMath.RoundAwayFromZero(enemy.MaxHp * enemyKeepRatio));
+                    enemy.SetMaxHpInternal(reducedMax);
+                    if (enemy.CurrentHp > reducedMax)
+                    {
+                        enemy.SetCurrentHpInternal(reducedMax);
+                    }
+                }
             }
         }
 
@@ -725,16 +779,17 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                     await ApplyPowerByTypeAsync(choiceContext, grant.PowerType, players, grant.Amount);
                 }
 
-                // 收藏品開戰效果：國王的鎧甲（開戰 +20 甲）、文明的存續（全場敵人 2 層易傷與虛弱）
+                // 收藏品開戰效果：國王的鎧甲（≤50% 血量開戰 +20 甲）、文明的存續（全場敵人 2 層易傷與虛弱）
                 int maxStartVuln = 0;
                 int maxStartWeak = 0;
                 foreach (Creature p in players)
                 {
                     if (p.Player == null) continue;
                     CollectibleAggregate col = contracts.GetPlayerCollectibles(p.Player.NetId);
-                    if (col.CombatStartBlock > 0)
+                    int kingStartBlock = col.GetEffectiveCombatStartBlock(p.CurrentHp, p.MaxHp);
+                    if (kingStartBlock > 0)
                     {
-                        await CreatureCmd.GainBlock(p, col.CombatStartBlock, ValueProp.Unpowered, null, fast: true);
+                        await CreatureCmd.GainBlock(p, kingStartBlock, ValueProp.Unpowered, null, fast: true);
                     }
 
                     maxStartVuln = Math.Max(maxStartVuln, col.CombatStartEnemyVulnerable);
@@ -785,6 +840,7 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         _erosionSnapshots.Clear();
         _checkingTerrainPlayers.Clear();
         _attacksPlayedThisCombat.Clear();
+        _playerTurnActive = false;
         ResetTurnCardCounters();
 
         if (runState != null &&
@@ -795,6 +851,7 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
             bool allSurvived = runState.Players.All(p => p.Creature.IsAlive);
             int sharedHeal = contracts.NutritiousVictoryHeal + contracts.VictoryBonusHeal + (allSurvived ? contracts.SurvivalVictoryBonusHeal : 0);
             int sharedGold = contracts.NutritiousVictoryGold + contracts.VictoryBonusGold + (allSurvived ? contracts.SurvivalVictoryBonusGold : 0);
+            int sharedMaxHp = contracts.NutritiousVictoryMaxHp;
 
             ContractRewardExecutor.IsGrantingReward = true;
             try
@@ -804,6 +861,11 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                     CollectibleAggregate col = contracts.GetPlayerCollectibles(player.NetId);
                     int totalHeal = sharedHeal + col.VictoryHeal;
                     int totalGold = sharedGold + col.VictoryGold;
+
+                    if (sharedMaxHp > 0 && player.Creature.IsAlive)
+                    {
+                        await CreatureCmd.GainMaxHp(player.Creature, sharedMaxHp);
+                    }
 
                     if (totalHeal > 0 && player.Creature.IsAlive)
                     {
@@ -823,9 +885,10 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         }
     }
 
-    // === 環境：險峻地勢 — 每回合抽牌後隨機塞入【險峻地塊】並檢查左右邊緣自動消耗 ===
+    // === 環境：險峻地勢 — 僅於玩家回合主動打牌／消耗操作後推至最左或最右時才自動消耗 ===
     public override async Task AfterPlayerTurnStart(PlayerChoiceContext choiceContext, Player player)
     {
+        _playerTurnActive = true;
         if (player == null || !player.Creature.IsAlive) return;
 
         IRunState? runState = player.RunState ?? CurrentRunState;
@@ -858,38 +921,23 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
             RuggedTerrainCard card = combatState.CreateCard<RuggedTerrainCard>(player);
             await CardPileCmd.AddGeneratedCardToCombat(card, PileType.Hand, null, CardPilePosition.Random);
         }
-
-        await CheckAndAutoExhaustEdgeTerrainAsync(choiceContext, player);
+        // 不在剛插入手牌當下立刻秒消，避免一開回合還沒操作就莫名觸發；須由玩家出牌或操作將其推至邊界！
     }
 
     public override Task AfterCardPlayedLate(PlayerChoiceContext choiceContext, CardPlay cardPlay) =>
-        cardPlay?.Card?.Owner != null
+        _playerTurnActive && cardPlay?.Card?.Owner != null
             ? CheckAndAutoExhaustEdgeTerrainAsync(choiceContext, cardPlay.Card.Owner)
             : Task.CompletedTask;
 
-    public override Task AfterCardDiscarded(PlayerChoiceContext choiceContext, CardModel card) =>
-        card?.Owner != null
-            ? CheckAndAutoExhaustEdgeTerrainAsync(choiceContext, card.Owner)
-            : Task.CompletedTask;
-
     public override Task AfterCardExhausted(PlayerChoiceContext choiceContext, CardModel card, bool causedByEthereal) =>
-        card?.Owner != null
+        _playerTurnActive && !causedByEthereal && card?.Owner != null && card is not RuggedTerrainCard
             ? CheckAndAutoExhaustEdgeTerrainAsync(choiceContext, card.Owner)
             : Task.CompletedTask;
-
-    public override Task AfterCardChangedPilesLate(CardModel card, PileType oldPileType, AbstractModel? clonedBy)
-    {
-        if (card?.Owner != null && (oldPileType == PileType.Hand || card.Pile?.Type == PileType.Hand))
-        {
-            return CheckAndAutoExhaustEdgeTerrainAsync(new ThrowingPlayerChoiceContext(), card.Owner);
-        }
-
-        return Task.CompletedTask;
-    }
 
     private async Task CheckAndAutoExhaustEdgeTerrainAsync(PlayerChoiceContext choiceContext, Player player)
     {
-        if (player == null || !player.Creature.IsAlive) return;
+        if (!_playerTurnActive || player == null || !player.Creature.IsAlive) return;
+        if (CurrentCombatState?.CurrentSide != CombatSide.Player) return;
         CardPile? hand = player.PlayerCombatState?.Hand;
         if (hand == null || hand.Cards.Count == 0) return;
 
@@ -1006,7 +1054,8 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                     await PlayerCmd.LoseEnergy(-netEnergyDelta, participant.Player);
                 }
 
-                int turnStartBlock = contracts.PlayerTurnStartBonusBlock + col.TurnStartBlock;
+                int turnStartBlock = contracts.PlayerTurnStartBonusBlock +
+                                     col.GetEffectiveTurnStartBlock(participant.CurrentHp, participant.MaxHp);
                 if (turnStartBlock > 0)
                 {
                     await CreatureCmd.GainBlock(participant, turnStartBlock, ValueProp.Unpowered, null, fast: true);
@@ -1257,6 +1306,7 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
 
         if (side == CombatSide.Player)
         {
+            _playerTurnActive = false;
             foreach (Creature p in participants)
             {
                 if (!p.IsPlayer || p.IsPet || p.Player == null || !p.IsAlive) continue;
@@ -1310,8 +1360,11 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
             return;
         }
 
-        // 「國王的護戒」：每回合首次受敵方破甲傷時立刻補甲並對攻擊者施加虛弱
-        if (target.Player != null && target.IsAlive && !_guardRingUsedThisTurn.Contains(target.Player.NetId))
+        // 「國王的護戒」：【需生命 ≤50%】每回合首次受敵方破甲傷時立刻補甲並對攻擊者施加虛弱
+        if (target.Player != null &&
+            target.IsAlive &&
+            CollectibleAggregate.IsLowHpActive(target.CurrentHp, target.MaxHp) &&
+            !_guardRingUsedThisTurn.Contains(target.Player.NetId))
         {
             CollectibleAggregate col = contracts.GetPlayerCollectibles(target.Player.NetId);
             if (col.GuardRingBlock > 0 || col.GuardRingWeak > 0)
@@ -1389,9 +1442,10 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
             }
 
             CollectibleAggregate col = contracts.GetPlayerCollectibles(player.NetId);
-            if (col.FirstTurnDrawBonus > 0 && roundNum == 1)
+            int kingFirstDraw = col.GetEffectiveFirstTurnDrawBonus(player.Creature.CurrentHp, player.Creature.MaxHp);
+            if (kingFirstDraw > 0 && roundNum == 1)
             {
-                result += col.FirstTurnDrawBonus;
+                result += kingFirstDraw;
             }
 
             if (col.EarlyTwoTurnsDrawBonus > 0 && (roundNum == 1 || roundNum == 2))
@@ -1584,10 +1638,11 @@ internal static class EnemyDamageRoundingPatch
         if (!DifficultyCombatModel.IsEnemyAttackDamage(target, props, dealer, cardSource)) return;
 
         decimal mult = DifficultyCombatModel.GetEffectiveAttackMultiplier(runState, config, contracts, target);
+        bool hasPiercingBoost = dealer != null && target != null && target.IsPlayer && !target.IsPet && target.Block > 0 && dealer.GetPowerAmount<PiercingBoltsPower>() > 0;
         bool applyCap = DifficultyCombatModel.ShouldApplySingleHitCap(runState, config, contracts);
-        if (mult == 1m && !applyCap) return;
+        if (mult == 1m && !applyCap && !hasPiercingBoost) return;
 
-        if (mult != 1m)
+        if (mult != 1m || hasPiercingBoost)
         {
             __result = DifficultyMath.RoundAwayFromZero(__result);
         }

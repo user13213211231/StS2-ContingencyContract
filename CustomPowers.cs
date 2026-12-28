@@ -116,6 +116,7 @@ internal static class TacticalAssetLoader
             FormationSynergyPower => LoadTexture("power_formation.png"),
             FrontlineAdvancePower => LoadTexture("power_frontline.png"),
             NervousImpairmentPower => LoadTexture("power_nervous.png"),
+            NervousShockPower => LoadTexture("power_nervous.png"),
             DeflectionFieldPower => LoadTexture("power_deflection.png"),
             HeraldLeaderPower => LoadTexture("power_herald.png"),
             RhineEngineerPower => LoadTexture("power_engineer.png"),
@@ -1068,6 +1069,8 @@ public sealed class NervousImpairmentPower : ModPowerTemplate
     public override PowerType Type => PowerType.Debuff;
     public override PowerStackType StackType => PowerStackType.Counter;
 
+    private int _cooldownRound = -1;
+
     public override LocString Title =>
         new(I18NLocTableBridge.GetTableId(Entry.ModId), "NERVOUS_IMPAIRMENT.title");
 
@@ -1079,6 +1082,25 @@ public sealed class NervousImpairmentPower : ModPowerTemplate
             loc.Add("Amount", Amount);
             return loc;
         }
+    }
+
+    public override Task AfterSideTurnStart(
+        CombatSide side,
+        IReadOnlyList<Creature> participants,
+        ICombatState combatState)
+    {
+        // 新回合解除爆條冷卻（並確保計數回到 3）
+        if (side == CombatSide.Player && _cooldownRound > 0 && combatState.RoundNumber > _cooldownRound)
+        {
+            _cooldownRound = -1;
+            if (Amount <= 0)
+            {
+                SetAmount(3, silent: true);
+                InvokeDisplayAmountChanged();
+            }
+        }
+
+        return Task.CompletedTask;
     }
 
     public override async Task AfterDamageReceived(
@@ -1099,6 +1121,14 @@ public sealed class NervousImpairmentPower : ModPowerTemplate
             return;
         }
 
+        int currentRound = Owner.CombatState?.RoundNumber ?? 0;
+
+        // 爆條當回合已進入冷卻（CD），避免同一回合連續多段打擊重複觸發
+        if (_cooldownRound == currentRound)
+        {
+            return;
+        }
+
         if (Amount > 1)
         {
             SetAmount(Amount - 1, silent: true);
@@ -1106,7 +1136,8 @@ public sealed class NervousImpairmentPower : ModPowerTemplate
             return;
         }
 
-        // 累積滿 3 次：引爆神經損傷並重置計數器為 3！
+        // 累積滿 3 次：引爆神經損傷、進入本回合冷卻並附加【神經震盪（下／本回合限打 1 張攻擊牌）】
+        _cooldownRound = currentRound;
         SetAmount(3, silent: true);
         InvokeDisplayAmountChanged();
         Flash();
@@ -1131,9 +1162,18 @@ public sealed class NervousImpairmentPower : ModPowerTemplate
                 null,
                 null);
 
-            if (burstWeak > 0 && Owner.IsAlive)
+            if (Owner.IsAlive)
             {
-                await PowerCmd.Apply<WeakPower>(choiceContext, Owner, burstWeak, null, null);
+                if (burstWeak > 0)
+                {
+                    await PowerCmd.Apply<WeakPower>(choiceContext, Owner, burstWeak, null, null);
+                }
+
+                // 施加【神經震盪】：本／下個玩家回合內最多只能打出 1 張攻擊牌（原版暈眩削弱版）
+                if (Owner.GetPower<NervousShockPower>() == null)
+                {
+                    await PowerCmd.Apply<NervousShockPower>(choiceContext, Owner, 1, null, null);
+                }
             }
         }
         finally
@@ -1144,13 +1184,73 @@ public sealed class NervousImpairmentPower : ModPowerTemplate
 }
 
 /// <summary>
-/// 自訂狀態 15（可破解機制）：偏折力場（Amount = 本回合剩餘偏折次數，預設 1 或 2）
-/// 每回合前 N 次受到攻擊減傷 50%，每回合玩家開始自動刷新（用 0 費或低費小牌先破膜再打主輸出即可輕鬆破解！）。
+/// 自訂狀態 20（神經損傷爆條減益）：神經震盪（Amount = 本回合剩餘可打出攻擊牌數，預設 1）
+/// 玩家在該回合內最多只能打出 1 張攻擊牌，於玩家回合結束自動解除。
+/// </summary>
+public sealed class NervousShockPower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Debuff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+    public override bool AllowNegative => false;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "NERVOUS_SHOCK.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "NERVOUS_SHOCK.description");
+            loc.Add("Amount", Math.Max(0, Amount));
+            return loc;
+        }
+    }
+
+    public override bool ShouldPlay(CardModel card, AutoPlayType autoPlayType)
+    {
+        if (Owner == null || card?.Owner?.Creature != Owner)
+        {
+            return true;
+        }
+
+        if (card.Type == CardType.Attack && Amount <= 0)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    public override Task AfterCardPlayed(PlayerChoiceContext choiceContext, CardPlay cardPlay)
+    {
+        CardModel? card = cardPlay?.Card;
+        if (Owner != null && card?.Owner?.Creature == Owner && card.Type == CardType.Attack && Amount > 0)
+        {
+            SetAmount(Math.Max(0, Amount - 1), silent: true);
+            InvokeDisplayAmountChanged();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public override async Task BeforeSideTurnEnd(
+        PlayerChoiceContext choiceContext,
+        CombatSide side,
+        IEnumerable<Creature> participants)
+    {
+        if (side == CombatSide.Player && Owner != null)
+        {
+            await PowerCmd.Remove(this);
+        }
+    }
+}
+
+/// <summary>
+/// 自訂狀態 15（可破解＋破膜暈眩）：偏折力場（Amount = 整場戰鬥總剩餘偏折次數：3 或 5）
+/// 總計前 N 次受到攻擊減傷 50%（不再每回合刷新）；最後 1 次力場被擊破歸零時，該敵人立刻陷入暈眩 1 回合！
 /// </summary>
 public sealed class DeflectionFieldPower : ModPowerTemplate
 {
-    private int _chargesPerTurn = 1;
-
     public override PowerType Type => PowerType.Buff;
     public override PowerStackType StackType => PowerStackType.Counter;
     public override bool AllowNegative => false;
@@ -1166,16 +1266,6 @@ public sealed class DeflectionFieldPower : ModPowerTemplate
             loc.Add("Amount", Amount);
             return loc;
         }
-    }
-
-    public override Task AfterApplied(Creature? applier, CardModel? cardSource)
-    {
-        if (Amount > 0)
-        {
-            _chargesPerTurn = Amount;
-        }
-
-        return Task.CompletedTask;
     }
 
     public override decimal ModifyDamageMultiplicative(
@@ -1199,7 +1289,7 @@ public sealed class DeflectionFieldPower : ModPowerTemplate
         return 0.50m;
     }
 
-    public override Task AfterDamageReceived(
+    public override async Task AfterDamageReceived(
         PlayerChoiceContext choiceContext,
         Creature target,
         DamageResult result,
@@ -1207,33 +1297,30 @@ public sealed class DeflectionFieldPower : ModPowerTemplate
         Creature? dealer,
         CardModel? cardSource)
     {
-        if (target != Owner || Amount <= 0)
+        if (target != Owner || Owner == null || Amount <= 0)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
         {
-            return Task.CompletedTask;
+            return;
         }
 
-        SetAmount(Math.Max(0, Amount - 1), silent: true);
+        int next = Math.Max(0, Amount - 1);
+        SetAmount(next, silent: true);
         InvokeDisplayAmountChanged();
-        return Task.CompletedTask;
-    }
 
-    public override Task AfterSideTurnStart(
-        CombatSide side,
-        IReadOnlyList<Creature> participants,
-        ICombatState combatState)
-    {
-        if (side == CombatSide.Player && _chargesPerTurn > 0)
+        if (next == 0)
         {
-            SetAmount(_chargesPerTurn, silent: true);
-            InvokeDisplayAmountChanged();
-        }
+            Flash();
+            if (Owner.IsAlive && Owner.Side == CombatSide.Enemy)
+            {
+                await CreatureCmd.Stun(Owner);
+            }
 
-        return Task.CompletedTask;
+            await PowerCmd.Remove(this);
+        }
     }
 }
 
@@ -1354,11 +1441,11 @@ public sealed class RhineEngineerPower : ModPowerTemplate
         if (combatState == null) return;
 
         var aliveEnemies = combatState.HittableEnemies.Where(e => e.IsAlive).ToList();
-        if (aliveEnemies.Count == 0) return;
-
-        // 多怪戰優先修復其他血量比例最低的隊友；若只剩自己則修復自己
+        // 絕不治療自己：僅修復其他血量比例最低的存活隊友；若場上只剩自己則不觸發
         var others = aliveEnemies.Where(e => e != Owner).ToList();
-        Creature target = (others.Count > 0 ? others : aliveEnemies)
+        if (others.Count == 0) return;
+
+        Creature target = others
             .OrderBy(e => e.MaxHp > 0 ? (decimal)e.CurrentHp / e.MaxHp : 1m)
             .ThenBy(e => e.CurrentHp)
             .First();
@@ -1401,12 +1488,15 @@ public sealed class RhineEngineerPower : ModPowerTemplate
 /// <summary>
 /// 自訂狀態 18（尖滅測試・可破解＋正反饋）：宿主急速癒合（Amount = 每回合回血百分比：6 或 10%）
 /// 敵方每回合結束回復 Amount% 最大生命；
-/// 但若此敵人身上帶有「任意負面狀態（Debuff）」，該回合完全禁療，且受到的攻擊傷害額外 +10%！
+/// 當此敵人身上帶有 ≥ 玩家人數 種不同負面狀態（Debuff）時，該回合完全禁療且受到攻擊傷害額外 +10%！
 /// </summary>
 public sealed class RapidHealingPower : ModPowerTemplate
 {
     public override PowerType Type => PowerType.Buff;
     public override PowerStackType StackType => PowerStackType.Counter;
+
+    private int RequiredDebuffCount =>
+        Math.Max(1, Owner?.CombatState?.PlayerCreatures.Count ?? 1);
 
     public override LocString Title =>
         new(I18NLocTableBridge.GetTableId(Entry.ModId), "RAPID_HEALING.title");
@@ -1417,12 +1507,13 @@ public sealed class RapidHealingPower : ModPowerTemplate
         {
             var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "RAPID_HEALING.description");
             loc.Add("Amount", Amount);
+            loc.Add("Required", RequiredDebuffCount);
             return loc;
         }
     }
 
-    private bool HasAnyDebuff =>
-        Owner != null && Owner.Powers.Any(p => p.Type == PowerType.Debuff);
+    private bool IsSuppressedByDebuffs =>
+        Owner != null && Owner.Powers.Count(p => p.Type == PowerType.Debuff) >= RequiredDebuffCount;
 
     public override decimal ModifyDamageMultiplicative(
         Creature? target,
@@ -1432,7 +1523,7 @@ public sealed class RapidHealingPower : ModPowerTemplate
         CardModel? cardSource,
         CardPlay? cardPlay)
     {
-        if (target == Owner && HasAnyDebuff && props.HasFlag(ValueProp.Move) && !props.HasFlag(ValueProp.Unblockable))
+        if (target == Owner && IsSuppressedByDebuffs && props.HasFlag(ValueProp.Move) && !props.HasFlag(ValueProp.Unblockable))
         {
             return 1.10m;
         }
@@ -1450,7 +1541,7 @@ public sealed class RapidHealingPower : ModPowerTemplate
             return;
         }
 
-        if (HasAnyDebuff)
+        if (IsSuppressedByDebuffs)
         {
             return;
         }
@@ -1461,14 +1552,12 @@ public sealed class RapidHealingPower : ModPowerTemplate
 }
 
 /// <summary>
-/// 自訂狀態 19（尖滅測試・可破解＋正反饋）：穿甲弩箭（Amount = 穿透格擋百分比：15 或 25%）
-/// 敵方攻擊被玩家護甲格擋時，被擋下傷害的 Amount%（至少 1 點）仍穿透護甲直接扣血；
+/// 自訂狀態 19（破甲專精＋正反饋）：穿甲弩箭（Amount = 對有護甲玩家的攻擊增傷百分比：25 或 40%）
+/// 當目標玩家帶有護甲（Block > 0）時，敵方攻擊傷害提高 Amount%（直接反映在敵方頭上攻擊意圖數字！）；
 /// 正反饋：每當玩家單次攻擊對其造成 ≥15 點傷害，攻擊者立刻獲得 3 / 5 點護甲（以攻代守）！
 /// </summary>
 public sealed class PiercingBoltsPower : ModPowerTemplate
 {
-    private static bool _piercing;
-
     public override PowerType Type => PowerType.Buff;
     public override PowerStackType StackType => PowerStackType.Counter;
 
@@ -1481,45 +1570,35 @@ public sealed class PiercingBoltsPower : ModPowerTemplate
         {
             var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "PIERCING_BOLTS.description");
             loc.Add("Amount", Amount);
-            loc.Add("CounterBlock", Amount >= 25 ? 5 : 3);
+            loc.Add("CounterBlock", Amount >= 40 ? 5 : 3);
             return loc;
         }
     }
 
-    public override async Task AfterDamageGiven(
-        PlayerChoiceContext choiceContext,
-        Creature? dealer,
-        DamageResult result,
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
         ValueProp props,
-        Creature target,
-        CardModel? cardSource)
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
     {
-        if (_piercing || dealer != Owner || Owner == null || target == null || !target.IsAlive || Amount <= 0)
+        if (dealer != Owner || Owner == null || target == null || Amount <= 0)
         {
-            return;
+            return 1m;
         }
 
-        if (!target.IsPlayer || target.IsPet || result.BlockedDamage <= 0)
+        if (!target.IsPlayer || target.IsPet || target.Block <= 0)
         {
-            return;
+            return 1m;
         }
 
-        decimal pierceLoss = Math.Max(1m, DifficultyMath.RoundAwayFromZero(result.BlockedDamage * Amount / 100m));
-        _piercing = true;
-        try
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
         {
-            await CreatureCmd.Damage(
-                choiceContext,
-                target,
-                pierceLoss,
-                ValueProp.Unblockable | ValueProp.Unpowered,
-                null,
-                null);
+            return 1m;
         }
-        finally
-        {
-            _piercing = false;
-        }
+
+        return 1m + (Amount / 100m);
     }
 
     public override async Task AfterDamageReceived(
@@ -1540,7 +1619,7 @@ public sealed class PiercingBoltsPower : ModPowerTemplate
             return;
         }
 
-        decimal counterBlock = Amount >= 25 ? 5m : 3m;
+        decimal counterBlock = Amount >= 40 ? 5m : 3m;
         await CreatureCmd.GainBlock(dealer, counterBlock, ValueProp.Unpowered, null, fast: true);
     }
 }

@@ -212,15 +212,18 @@ public sealed class Layer4_MonteCarloAndBalanceReportTests
             ("開荒初期（折戟＋支柱）", ["broken_halberd", "pillar_aegis"], 120, 2, 2, false, false, false),
             ("中盤反盾爆發（裂岩＋綠葉菜＋研究資料）", ["hand_of_crushing", "canned_greens", "originium_research"], 250, 5, 2, false, true, true),
             ("富豪天胡（金酒之杯 500 金＋鏽蝕鐵鎚）", ["golden_chalice", "rusted_hammer"], 500, 6, 2, false, false, false),
-            ("👑 國王套裝 2 件（新槍＋延伸 · 首回合半血）", ["king_new_lance", "king_extension"], 200, 6, 1, true, false, false)
+            ("👑 國王套 2 件（滿血 80/80 · 未啟動）", ["king_new_lance", "king_extension"], 200, 6, 1, false, false, false),
+            ("👑 國王套 2 件（壓血 35/80 · ≤50% 啟動）", ["king_new_lance", "king_extension"], 200, 6, 1, true, false, false)
         };
 
         foreach (var cs in colScenarios)
         {
             CollectibleAggregate agg = CollectibleCatalog.Aggregate(cs.Ids);
-            decimal atkM = agg.CalculateAttackMultiplier(cs.Round, cs.LowHp ? 30 : 80, 80, cs.Gold, cs.Contracts, cs.TargetBlocked, cs.SkillReady, 2);
+            int curHp = cs.LowHp ? 35 : 80;
+            decimal atkM = agg.CalculateAttackMultiplier(cs.Round, curHp, 80, cs.Gold, cs.Contracts, cs.TargetBlocked, cs.SkillReady, 2);
             decimal blkM = agg.CalculateBlockMultiplier(cs.Contracts);
-            sb.AppendLine($"| {cs.Name} | {atkM * 100m:0.#}% | {blkM * 100m:0.#}% | +{agg.EffectiveMaxEnergyBonus} | {agg.ShopPriceMultiplier * 100m:0.#}% |");
+            int energyBonus = agg.GetEffectiveMaxEnergyBonus(curHp, 80);
+            sb.AppendLine($"| {cs.Name} | {atkM * 100m:0.#}% | {blkM * 100m:0.#}% | +{energyBonus} | {agg.ShopPriceMultiplier * 100m:0.#}% |");
         }
 
         string reportPath = Path.Combine(TestRuntimeSetup.ModProjectRoot, "tests", "ActDifficultyScaler.Tests", "BALANCE_REPORT.md");
@@ -288,6 +291,6 @@ public sealed class Layer4_MonteCarloAndBalanceReportTests
 
         Assert.Contains("golden_chalice", html);
         Assert.Contains("king_new_lance", html);
-        Assert.Contains("戰勝額外懸賞 +15 金幣", html);
+        Assert.Contains("厚盾牌（基礎 ≥9）", html);
     }
 }

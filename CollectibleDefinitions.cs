@@ -178,8 +178,29 @@ public sealed class CollectibleAggregate
     public int VictoryHeal { get; init; }
     public int VictoryGold { get; init; }
 
-    /// <summary>國王套裝（集齊 ≥2 件）：額外每回合 +1 基礎能量上限、全攻擊 +10%。</summary>
-    public int EffectiveMaxEnergyBonus => MaxEnergyBonus + (HasKingSetBonus ? 1 : 0);
+    /// <summary>國王套裝壓血判定（生命值 ≤ 50% 最大生命時啟動）。</summary>
+    public static bool IsLowHpActive(int currentHp, int maxHp) =>
+        maxHp > 0 && currentHp > 0 && currentHp * 2 <= maxHp;
+
+    /// <summary>壓血狀態下國王的延伸 +1 與王者威儀套裝（≥2 件）+1 能量；高血量時不啟動。</summary>
+    public int GetEffectiveMaxEnergyBonus(int currentHp, int maxHp)
+    {
+        if (!IsLowHpActive(currentHp, maxHp))
+        {
+            return 0;
+        }
+
+        return MaxEnergyBonus + (HasKingSetBonus ? 1 : 0);
+    }
+
+    public int GetEffectiveCombatStartBlock(int currentHp, int maxHp) =>
+        IsLowHpActive(currentHp, maxHp) ? CombatStartBlock : 0;
+
+    public int GetEffectiveTurnStartBlock(int currentHp, int maxHp) =>
+        IsLowHpActive(currentHp, maxHp) ? TurnStartBlock : 0;
+
+    public int GetEffectiveFirstTurnDrawBonus(int currentHp, int maxHp) =>
+        IsLowHpActive(currentHp, maxHp) ? FirstTurnDrawBonus : 0;
 
     public decimal CalculateGoldAttackBonus(int currentGold)
     {
@@ -204,18 +225,19 @@ public sealed class CollectibleAggregate
         int oldFanStacks)
     {
         decimal bonus = AttackBonusFraction;
+        bool lowHp = IsLowHpActive(currentHp, maxHp);
 
-        if (HasKingSetBonus)
+        if (HasKingSetBonus && lowHp)
         {
             bonus += 0.10m;
         }
 
-        if (roundNumber == 1)
+        if (roundNumber == 1 && lowHp)
         {
             bonus += FirstTurnAttackBonusFraction;
         }
 
-        if (maxHp > 0 && currentHp * 2 <= maxHp)
+        if (lowHp)
         {
             bonus += LowHpAttackBonusFraction;
         }
@@ -268,22 +290,22 @@ public static class CollectibleCatalog
 
     public static readonly IReadOnlyList<CollectibleDefinition> All =
     [
-        // === 👑 國王套裝（4 件；集齊 ≥2 件解鎖【王者威儀】：每回合能量 +1、攻擊 +10%） ===
+        // === 👑 國王套裝（4 件；全部需壓血至生命 ≤50% 生效；集齊 ≥2 件於 ≤50% 血量解鎖【王者威儀】：能量 +1、攻擊 +10%） ===
         new(
             "king_new_lance",
             "國王的新槍",
             CollectibleRarity.Legendary,
             CollectibleCategory.King,
-            "「它曾屬於一位不願低頭的君王，只在破曉第一擊時展現鋒芒。」",
-            "每場戰鬥第 1 回合攻擊傷害 +40%，且額外抽 2 張牌。【國王套裝：集齊 ≥2 件額外每回合能量 +1、攻擊 +10%】",
+            "「它曾屬於一位不願低頭的君王，只在浴血瀕危的破曉第一擊展現鋒芒。」",
+            "【需生命 ≤50% 生效】每場戰鬥第 1 回合攻擊傷害 +40%，且額外抽 2 張牌。【國王套裝 ≥2 件且生命 ≤50%：每回合能量 +1、攻擊 +10%】",
             new() { FirstTurnAttackBonusFraction = 0.40m, FirstTurnDrawBonus = 2 }),
         new(
             "king_armor",
             "國王的鎧甲",
             CollectibleRarity.Legendary,
             CollectibleCategory.King,
-            "「沉重得幾乎壓垮肩骨，卻也替持甲者擋下了一整個時代的箭雨。」",
-            "每場戰鬥開始獲得 20 點護甲，且每回合開始額外獲得 6 點護甲。【國王套裝：集齊 ≥2 件額外每回合能量 +1、攻擊 +10%】",
+            "「沉重得幾乎壓垮肩骨，唯有身陷絕境時方能喚醒它的鐵壁庇護。」",
+            "【需生命 ≤50% 生效】每場戰鬥開始獲得 20 點護甲，且每回合開始額外獲得 6 點護甲。【國王套裝 ≥2 件且生命 ≤50%：每回合能量 +1、攻擊 +10%】",
             new() { CombatStartBlock = 20, TurnStartBlock = 6 }),
         new(
             "king_extension",
@@ -291,16 +313,16 @@ public static class CollectibleCatalog
             CollectibleRarity.Legendary,
             CollectibleCategory.King,
             "「當王權陷入絕境，殘破的旗幟反而燃起最熾烈的反擊。」",
-            "每回合基礎能量上限 +1；生命值 ≤ 50% 時所有攻擊傷害額外 +25%。【國王套裝：集齊 ≥2 件額外每回合能量 +1、攻擊 +10%】",
+            "【需生命 ≤50% 生效】每回合基礎能量上限 +1，且所有攻擊傷害額外 +25%。【國王套裝 ≥2 件且生命 ≤50%：每回合能量 +1、攻擊 +10%】",
             new() { MaxEnergyBonus = 1, LowHpAttackBonusFraction = 0.25m }),
         new(
             "king_guard_ring",
             "「國王的護戒」",
             CollectibleRarity.Rare,
             CollectibleCategory.King,
-            "「最後一道防線破碎之際，戒環會代為承受餘波。」",
-            "每回合首次受到敵方破甲傷害時，立刻獲得 10 點護甲並對攻擊者施加 2 層虛弱。【國王套裝：集齊 ≥2 件額外每回合能量 +1、攻擊 +10%】",
-            new() { GuardRingBlock = 10, GuardRingWeak = 2 }),
+            "「最後一道防線破碎之際，戒環會為瀕危的王者承擔餘波。」",
+            "【需生命 ≤50% 生效】每回合首次受到敵方破甲傷害時，立刻獲得 12 點護甲並對攻擊者施加 2 層虛弱。【國王套裝 ≥2 件且生命 ≤50%：每回合能量 +1、攻擊 +10%】",
+            new() { GuardRingBlock = 12, GuardRingWeak = 2 }),
 
         // === 🏆 超稀有傳說藏品（5 件） ===
         new(

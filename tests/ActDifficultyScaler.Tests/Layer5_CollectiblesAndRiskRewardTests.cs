@@ -42,22 +42,83 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
     }
 
     [Fact]
-    public void AllNonApexContracts_MustProvideExplicitRiskRewardBenefitSummary()
+    public void TradeoffContracts_KeepNegativePenaltyStrongerThanPositiveBenefit()
     {
-        // 強制把關階段 2 核心設計：每一個一般詞條等級都必須有明確的正回饋或雙面刃收益，不再出現純坐牢詞條
-        foreach (ContractDefinition tier in ContractCatalog.All)
+        // 驗證「負面懲罰 ＞ 正面收益」設計準則
+        foreach (string id in new[] { "player_atk_cut_1", "player_atk_cut_2", "player_atk_cut_3" })
         {
-            if (tier.Category == ContractCategory.Apex)
-            {
-                Assert.NotNull(tier.SignupReward);
-                Assert.True(tier.SignupReward!.HasAnyReward);
-                continue;
-            }
-
-            Assert.False(
-                string.IsNullOrWhiteSpace(tier.BenefitSummary),
-                $"一般詞條 {tier.Id} ({tier.Name}) 缺少 BenefitSummary 正收益說明");
+            Assert.True(ContractCatalog.TryGet(id, out ContractDefinition d));
+            decimal atkLoss = 1m - d.Effects.PlayerAttackMultiplier;
+            decimal blkGain = d.Effects.PlayerBlockMultiplier - 1m;
+            Assert.True(atkLoss > blkGain, $"{id} 降攻幅度 ({atkLoss}) 應大於加盾收益 ({blkGain})");
         }
+
+        foreach (string id in new[] { "player_block_cut_1", "player_block_cut_2", "player_block_cut_3" })
+        {
+            Assert.True(ContractCatalog.TryGet(id, out ContractDefinition d));
+            decimal blkLoss = 1m - d.Effects.PlayerBlockMultiplier;
+            decimal atkGain = d.Effects.PlayerAttackMultiplier - 1m;
+            Assert.True(blkLoss > atkGain, $"{id} 降盾幅度 ({blkLoss}) 應大於加攻收益 ({atkGain})");
+        }
+
+        foreach (string id in new[] { "originium_erosion_1", "originium_erosion_2", "originium_erosion_3" })
+        {
+            Assert.True(ContractCatalog.TryGet(id, out ContractDefinition d));
+            Assert.True(d.Effects.CombatMaxHpReductionFraction > d.Effects.EnemyCombatMaxHpReductionFraction);
+            Assert.True(d.Effects.EnemyCombatMaxHpReductionFraction > 0m);
+        }
+
+        foreach (string id in new[] { "enemy_start_str_1", "enemy_start_str_2", "enemy_start_str_3" })
+        {
+            Assert.True(ContractCatalog.TryGet(id, out ContractDefinition d));
+            int enemyStr = d.Effects.EnemyStartPowers.Sum(p => p.Amount);
+            int playerStr = d.Effects.PlayerStartPowers.Sum(p => p.Amount);
+            Assert.True(enemyStr > playerStr, $"{id} 敵方力量 ({enemyStr}) 應大於玩家力量 ({playerStr})");
+        }
+    }
+
+    [Fact]
+    public void TargetedContractReworks_v012_MatchExactSpecifications()
+    {
+        // 活性、刺激、物資管制、預算緊縮、荊棘裝甲：回歸純基礎詞條，無免費正面收益或戰勝回血
+        foreach (string id in new[] { "enemy_hp_1", "enemy_atk_1", "shop_tax_1", "gold_cut_1", "enemy_thorns_1" })
+        {
+            Assert.True(ContractCatalog.TryGet(id, out ContractDefinition d));
+            Assert.Null(d.BenefitSummary);
+            Assert.Equal(0, d.Effects.VictoryBonusHeal);
+            Assert.Equal(0, d.Effects.VictoryBonusGold);
+        }
+
+        // 營養工作餐：僅加血量上限（+1 / +2），不回血不給金
+        Assert.True(ContractCatalog.TryGet("nutritious_ration_1", out ContractDefinition nut1));
+        Assert.Equal(1, nut1.Effects.NutritiousVictoryMaxHp);
+        Assert.Equal(0, nut1.Effects.NutritiousVictoryHeal);
+        Assert.Equal(0, nut1.Effects.NutritiousVictoryGold);
+
+        // 效率低下：不回能量，僅多抽 1 張
+        Assert.True(ContractCatalog.TryGet("inefficiency_1", out ContractDefinition ineff));
+        Assert.Equal(0, ineff.Effects.ShuffleBonusEnergy);
+        Assert.Equal(1, ineff.Effects.ShuffleBonusDraw);
+
+        // 交戰區：攻防雙加且數值提高
+        Assert.True(ContractCatalog.TryGet("card_play_cap_3", out ContractDefinition cap3));
+        Assert.Equal(1.35m, cap3.Effects.PlayerAttackMultiplier);
+        Assert.Equal(1.35m, cap3.Effects.PlayerBlockMultiplier);
+
+        // 戰略調度：觸發限制時回 1 能量抽 2 張
+        Assert.True(ContractCatalog.TryGet("strategic_dispatch_1", out ContractDefinition sd1));
+        Assert.Equal(1, sd1.Effects.StrategicDispatchTriggerEnergy);
+        Assert.Equal(2, sd1.Effects.StrategicDispatchTriggerDraw);
+
+        // 最後防線：開戰 8 層原版覆甲 (PlatingPower)
+        Assert.True(ContractCatalog.TryGet("last_line_2", out ContractDefinition ll2));
+        Assert.Contains(ll2.Effects.PlayerStartPowers, p => p.PowerType.Name == "PlatingPower" && p.Amount == 8);
+
+        // 偏折力場：總次數 3 / 5
+        Assert.True(ContractCatalog.TryGet("deflection_field_1", out ContractDefinition df1));
+        Assert.True(ContractCatalog.TryGet("deflection_field_2", out ContractDefinition df2));
+        Assert.Contains(df1.Effects.EnemyStartPowers, p => p.PowerType == typeof(DeflectionFieldPower) && p.Amount == 3);
+        Assert.Contains(df2.Effects.EnemyStartPowers, p => p.PowerType == typeof(DeflectionFieldPower) && p.Amount == 5);
     }
 
     [Fact]
@@ -108,28 +169,40 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
     }
 
     [Fact]
-    public void KingSetBonus_ActivatesAtTwoPiecesAndGrantsEnergyAndAttack()
+    public void KingSetBonus_RequiresLowHp50PercentToActivateAllPiecesAndSetBonus()
     {
-        CollectibleAggregate onePiece = CollectibleCatalog.Aggregate(["king_armor"]);
-        Assert.Equal(1, onePiece.KingPieceCount);
-        Assert.False(onePiece.HasKingSetBonus);
-        Assert.Equal(0, onePiece.EffectiveMaxEnergyBonus);
+        CollectibleAggregate allKing = CollectibleCatalog.Aggregate(["king_new_lance", "king_armor", "king_extension", "king_guard_ring"]);
+        Assert.Equal(4, allKing.KingPieceCount);
+        Assert.True(allKing.HasKingSetBonus);
 
-        CollectibleAggregate twoPieces = CollectibleCatalog.Aggregate(["king_armor", "king_extension"]);
-        Assert.Equal(2, twoPieces.KingPieceCount);
-        Assert.True(twoPieces.HasKingSetBonus);
-        // 國王的延伸自身 +1 能量 ＋ 王者威儀套裝額外 +1 能量 = +2 能量
-        Assert.Equal(2, twoPieces.EffectiveMaxEnergyBonus);
+        // 滿血 (80/80) 與 51% 血 (41/80)：全部國王效果與王者威儀套裝皆不可啟動！
+        foreach (int highHp in new[] { 80, 41 })
+        {
+            Assert.Equal(0, allKing.GetEffectiveMaxEnergyBonus(highHp, 80));
+            Assert.Equal(0, allKing.GetEffectiveCombatStartBlock(highHp, 80));
+            Assert.Equal(0, allKing.GetEffectiveTurnStartBlock(highHp, 80));
+            Assert.Equal(0, allKing.GetEffectiveFirstTurnDrawBonus(highHp, 80));
 
-        decimal atkFullHp = twoPieces.CalculateAttackMultiplier(
-            roundNumber: 2, currentHp: 80, maxHp: 80, currentGold: 0,
-            signedContractCount: 0, targetHasBlock: false, skillBoostReady: false, oldFanStacks: 0);
-        Assert.Equal(1.10m, atkFullHp); // 僅王者威儀 +10%
+            decimal atkHighHp = allKing.CalculateAttackMultiplier(
+                roundNumber: 1, currentHp: highHp, maxHp: 80, currentGold: 0,
+                signedContractCount: 0, targetHasBlock: false, skillBoostReady: false, oldFanStacks: 0);
+            Assert.Equal(1.00m, atkHighHp);
+        }
 
-        decimal atkLowHp = twoPieces.CalculateAttackMultiplier(
-            roundNumber: 2, currentHp: 35, maxHp: 80, currentGold: 0,
-            signedContractCount: 0, targetHasBlock: false, skillBoostReady: false, oldFanStacks: 0);
-        Assert.Equal(1.35m, atkLowHp); // 王者威儀 +10% ＋ 國王的延伸半血以下 +25%
+        // 壓血至 ≤50% (40/80 或 25/80)：全套國王效果與王者威儀立刻全面啟動！
+        foreach (int lowHp in new[] { 40, 25 })
+        {
+            Assert.Equal(2, allKing.GetEffectiveMaxEnergyBonus(lowHp, 80));
+            Assert.Equal(20, allKing.GetEffectiveCombatStartBlock(lowHp, 80));
+            Assert.Equal(6, allKing.GetEffectiveTurnStartBlock(lowHp, 80));
+            Assert.Equal(2, allKing.GetEffectiveFirstTurnDrawBonus(lowHp, 80));
+
+            decimal atkLowHp = allKing.CalculateAttackMultiplier(
+                roundNumber: 1, currentHp: lowHp, maxHp: 80, currentGold: 0,
+                signedContractCount: 0, targetHasBlock: false, skillBoostReady: false, oldFanStacks: 0);
+            // 王者威儀 +10% + 國王的新槍首回合 +40% + 國王的延伸 +25% = +75% (1.75x)
+            Assert.Equal(1.75m, atkLowHp);
+        }
     }
 
     [Fact]
