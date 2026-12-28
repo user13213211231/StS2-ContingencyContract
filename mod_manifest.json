@@ -2,7 +2,7 @@
   "id": "ActDifficultyScaler",
   "name": "危機合約：尖塔行動 (Contingency Contract: Spire)",
   "author": "water",
-  "version": "0.13.1",
+  "version": "0.13.2",
   "description": "黑金／紅黑戰術簡約風《危機合約：尖塔行動》模組：結合章節動態難度縮放、52 個詞條家族（106 階・負大於正平衡）、24 件原生遺物化《明日方舟》集成戰略經典收藏品（採用明日方舟官方高解析藏品貼圖・國王套裝壓血 ≤50% 生效）、多人同屏詞條投票與內建圖鑑系統。",
   "has_pck": false,
   "has_dll": true,
