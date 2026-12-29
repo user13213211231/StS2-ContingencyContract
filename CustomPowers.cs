@@ -133,6 +133,12 @@ internal static class TacticalAssetLoader
             RhineEngineerPower => LoadTexture("power_engineer.png"),
             RapidHealingPower => LoadTexture("power_rapid_heal.png"),
             PiercingBoltsPower => LoadTexture("power_piercing.png"),
+            BattlefieldGhostPower => LoadTexture("power_ghost.png"),
+            FrostNovaPower => LoadTexture("power_frostnova.png"),
+            ApexZizaiPower => LoadTexture("power_zizai_shield.png"),
+            ShreddingBladePower => LoadTexture("power_shredding.png"),
+            ChillPower => LoadTexture("power_chill.png"),
+            FrozenPower => LoadTexture("power_frozen.png"),
             _ => null
         };
 
@@ -586,12 +592,14 @@ public sealed class FirstTurnGuardPower : ModPowerTemplate
 }
 
 /// <summary>
-/// 自訂狀態 8（傳奇詞條）：曼弗雷德・軍事訓練（Amount = 本回合剩餘閃避次數，預設 2）
-/// 每回合前 N 次受到的攻擊傷害大幅閃避減傷 75%，每回合玩家開始時自動刷新次數。
+/// 自訂狀態 8（傳奇終極協議）：曼弗雷德・提卡茲新生（Amount = 本回合剩餘閃避護盾層數；1~2 人為 1 層，3 人以上為 2 層）
+/// • 護盾存在時，所有傷害（含攻擊、能力、非攻擊）均閃避降低 50%；單張多段牌的每段攻擊皆各自消耗 1 層。
+/// • 若玩家回合結束時護盾已被打空（0 層），下回合不恢復護盾，須待下下回合（隔 1 回合）才重新恢復！
 /// </summary>
 public sealed class MilitaryTrainingPower : ModPowerTemplate
 {
-    private int _chargesPerTurn = 2;
+    private int _chargesPerTurn = 1;
+    private int _nextRestoreRound = 1;
 
     public override PowerType Type => PowerType.Buff;
     public override PowerStackType StackType => PowerStackType.Counter;
@@ -606,6 +614,7 @@ public sealed class MilitaryTrainingPower : ModPowerTemplate
         {
             var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "MILITARY_TRAINING.description");
             loc.Add("Amount", Amount);
+            loc.Add("MaxLayers", _chargesPerTurn);
             return loc;
         }
     }
@@ -617,6 +626,7 @@ public sealed class MilitaryTrainingPower : ModPowerTemplate
             _chargesPerTurn = Amount;
         }
 
+        _nextRestoreRound = (Owner?.CombatState?.RoundNumber ?? 1) + 1;
         return Task.CompletedTask;
     }
 
@@ -628,17 +638,12 @@ public sealed class MilitaryTrainingPower : ModPowerTemplate
         CardModel? cardSource,
         CardPlay? cardPlay)
     {
-        if (target != Owner || Amount <= 0)
+        if (target != Owner || Amount <= 0 || amount <= 0m)
         {
             return 1m;
         }
 
-        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
-        {
-            return 1m;
-        }
-
-        return 0.40m;
+        return 0.50m;
     }
 
     public override Task AfterDamageReceived(
@@ -654,7 +659,7 @@ public sealed class MilitaryTrainingPower : ModPowerTemplate
             return Task.CompletedTask;
         }
 
-        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        if (result.TotalDamage <= 0 && !props.HasFlag(ValueProp.Move))
         {
             return Task.CompletedTask;
         }
@@ -664,18 +669,199 @@ public sealed class MilitaryTrainingPower : ModPowerTemplate
         return Task.CompletedTask;
     }
 
+    public override Task BeforeSideTurnEnd(
+        PlayerChoiceContext choiceContext,
+        CombatSide side,
+        IEnumerable<Creature> participants)
+    {
+        if (side != CombatSide.Player || Owner == null || !Owner.IsAlive)
+        {
+            return Task.CompletedTask;
+        }
+
+        int round = Owner.CombatState?.RoundNumber ?? 1;
+        if (Amount <= 0)
+        {
+            // 本回合盾被打空且不在冷卻期 → 下回合不恢復，下下回合才恢復
+            if (_nextRestoreRound <= round)
+            {
+                _nextRestoreRound = round + 2;
+            }
+        }
+        else
+        {
+            // 本回合結束仍有盾存在 → 下回合照常補滿
+            _nextRestoreRound = round + 1;
+        }
+
+        return Task.CompletedTask;
+    }
+
     public override Task AfterSideTurnStart(
         CombatSide side,
         IReadOnlyList<Creature> participants,
         ICombatState combatState)
     {
-        if (side == CombatSide.Player && _chargesPerTurn > 0)
+        if (side == CombatSide.Player && _chargesPerTurn > 0 && combatState.RoundNumber >= _nextRestoreRound)
         {
             SetAmount(_chargesPerTurn, silent: true);
             InvokeDisplayAmountChanged();
         }
 
         return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// 自訂狀態 8B（終極協議・單一核心敵人）：自在・破桎而出（Amount = 單人基礎護甲 40）
+/// • 第 2 回合起獲得 40 × 玩家人數 點持久護甲（回合結束時護甲不再消失）。
+/// • 護甲未被擊破時，敵方每回合結束獲得 +3 力量。
+/// • 護甲被擊破後進入 1 回合冷卻，隔一回合再次獲得 40 × 玩家人數 點護甲！
+/// </summary>
+public sealed class ApexZizaiPower : ModPowerTemplate
+{
+    private bool _shieldActive;
+    private int _nextShieldRound = 2;
+
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    private int PreviewShieldAmount =>
+        Amount * Math.Max(1, Owner?.CombatState?.PlayerCreatures.Count ?? 1);
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "APEX_ZIZAI.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "APEX_ZIZAI.description");
+            loc.Add("BlockAmount", PreviewShieldAmount);
+            loc.Add("NextRound", _nextShieldRound);
+            return loc;
+        }
+    }
+
+    public override bool ShouldClearBlock(Creature creature) =>
+        !(creature == Owner && _shieldActive);
+
+    public override async Task AfterSideTurnStart(
+        CombatSide side,
+        IReadOnlyList<Creature> participants,
+        ICombatState combatState)
+    {
+        if (side != CombatSide.Player || Owner == null || !Owner.IsAlive || Amount <= 0)
+        {
+            return;
+        }
+
+        if (!_shieldActive && combatState.RoundNumber >= _nextShieldRound)
+        {
+            int playerCount = Math.Max(1, combatState.PlayerCreatures.Count);
+            decimal shield = Amount * playerCount;
+            await CreatureCmd.GainBlock(Owner, shield, ValueProp.Unpowered, null, fast: true);
+            _shieldActive = true;
+            Flash();
+        }
+    }
+
+    public override async Task BeforeSideTurnEnd(
+        PlayerChoiceContext choiceContext,
+        CombatSide side,
+        IEnumerable<Creature> participants)
+    {
+        if (side != CombatSide.Enemy || Owner == null || !Owner.IsAlive)
+        {
+            return;
+        }
+
+        if (_shieldActive && Owner.Block > 0)
+        {
+            await PowerCmd.Apply<StrengthPower>(choiceContext, Owner, 3, Owner, null);
+        }
+    }
+
+    public override Task AfterBlockBroken(PlayerChoiceContext choiceContext, Creature target, Creature? breaker)
+    {
+        if (target == Owner && _shieldActive)
+        {
+            MarkBroken();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public override Task AfterDamageReceived(
+        PlayerChoiceContext choiceContext,
+        Creature target,
+        DamageResult result,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource)
+    {
+        if (target == Owner && _shieldActive && Owner != null && Owner.Block <= 0)
+        {
+            MarkBroken();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private void MarkBroken()
+    {
+        _shieldActive = false;
+        int curRound = Owner?.CombatState?.RoundNumber ?? 2;
+        _nextShieldRound = curRound + 2; // 破甲後隔 1 回合再次獲得
+        Flash();
+    }
+}
+
+/// <summary>
+/// 自訂狀態 8C（終極協議・利刃）：絞碎利刃瀕血斬殺（Amount = 血量低於 30% 時額外增傷百分比，預設 10%）
+/// </summary>
+public sealed class ShreddingBladePower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "SHREDDING_BLADE.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "SHREDDING_BLADE.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (dealer != Owner || Owner == null || Amount <= 0 || Owner.MaxHp <= 0)
+        {
+            return 1m;
+        }
+
+        if (Owner.CurrentHp * 100 >= Owner.MaxHp * 30)
+        {
+            return 1m;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        {
+            return 1m;
+        }
+
+        return 1m + (Amount / 100m);
     }
 }
 
@@ -1643,6 +1829,291 @@ public sealed class PiercingBoltsPower : ModPowerTemplate
 
         decimal counterBlock = Amount >= 40 ? 5m : 3m;
         await CreatureCmd.GainBlock(dealer, counterBlock, ValueProp.Unpowered, null, fast: true);
+    }
+}
+
+/// <summary>
+/// 自訂狀態 20（尖滅測試・無冑盟隱匿）：戰場幽靈（Amount = 單體減傷百分比：35 或 50%）
+/// 受到單體攻擊傷害降低 Amount%；受到全體 AOE 攻擊命中立刻解除隱匿並施加 2 層易傷，或場上只剩自己時自動顯形！
+/// </summary>
+public sealed class BattlefieldGhostPower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "BATTLEFIELD_GHOST.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "BATTLEFIELD_GHOST.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (target != Owner || Owner == null || Amount <= 0) return 1m;
+        if (dealer?.Side != CombatSide.Player) return 1m;
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable)) return 1m;
+
+        // 全體 AOE 攻擊不受單體隱匿減傷
+        if (cardSource?.TargetType == TargetType.AllEnemies)
+        {
+            return 1m;
+        }
+
+        return Math.Max(0.10m, 1m - (Amount / 100m));
+    }
+
+    public override async Task AfterDamageReceived(
+        PlayerChoiceContext choiceContext,
+        Creature target,
+        DamageResult result,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource)
+    {
+        if (target != Owner || Owner == null || !Owner.IsAlive) return;
+        if (dealer?.Side != CombatSide.Player) return;
+
+        if (cardSource?.TargetType == TargetType.AllEnemies && props.HasFlag(ValueProp.Move))
+        {
+            await PowerCmd.Remove<BattlefieldGhostPower>(Owner);
+            await PowerCmd.Apply<VulnerablePower>(choiceContext, Owner, 2, dealer, null);
+        }
+    }
+
+    public override async Task AfterDeath(
+        PlayerChoiceContext choiceContext,
+        Creature creature,
+        CardModel? source,
+        bool wasRemovalPrevented,
+        float deathAnimLength)
+    {
+        if (wasRemovalPrevented || Owner == null || !Owner.IsAlive || creature == Owner) return;
+        if (creature.Side != CombatSide.Enemy) return;
+
+        ICombatState? combatState = Owner.CombatState;
+        if (combatState == null) return;
+
+        bool anyOtherAlive = combatState.HittableEnemies.Any(e => e != Owner && e.IsAlive);
+        if (!anyOtherAlive)
+        {
+            await PowerCmd.Remove<BattlefieldGhostPower>(Owner);
+        }
+    }
+}
+
+/// <summary>
+/// 自訂狀態 21（終極協議 Lv.3・霜星・單一核心敵人）：永凍寒潮（Amount = 單人基礎冰甲 10）
+/// • 每逢偶數回合（第 2、4、6…回合）玩家回合開始時獲得 10 × 玩家人數 點冰甲。
+/// • 冰甲被擊破時，給予全體玩家 1 層【寒冷】；此敵人造成未被格擋（破甲）傷害時，亦給予受擊玩家 1 層【寒冷】。
+/// • 【寒冷】永續使傷害降低 10%／層；疊滿 5 層立刻轉化為【凍結】（本回合傷害 -50% 且只能打出技能牌）！
+/// </summary>
+public sealed class FrostNovaPower : ModPowerTemplate
+{
+    private bool _iceShieldActiveThisRound;
+
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    private int PreviewScaledBlock =>
+        Amount * Math.Max(1, Owner?.CombatState?.PlayerCreatures.Count ?? 1);
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "FROST_NOVA.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "FROST_NOVA.description");
+            loc.Add("BlockAmount", PreviewScaledBlock);
+            return loc;
+        }
+    }
+
+    public static async Task ApplyChillAsync(PlayerChoiceContext choiceContext, Creature target, Creature? applier)
+    {
+        if (target == null || !target.IsPlayer || target.IsPet || !target.IsAlive)
+        {
+            return;
+        }
+
+        await PowerCmd.Apply<ChillPower>(choiceContext, target, 1, applier, null);
+
+        if (target.IsAlive && target.GetPowerAmount<ChillPower>() >= 5)
+        {
+            await PowerCmd.Remove<ChillPower>(target);
+            await PowerCmd.Apply<FrozenPower>(choiceContext, target, 1, applier, null);
+        }
+    }
+
+    public override async Task AfterSideTurnStart(
+        CombatSide side,
+        IReadOnlyList<Creature> participants,
+        ICombatState combatState)
+    {
+        if (side != CombatSide.Player || Owner == null || !Owner.IsAlive || Amount <= 0) return;
+
+        if (combatState.RoundNumber % 2 == 0)
+        {
+            int playerCount = Math.Max(1, combatState.PlayerCreatures.Count);
+            decimal iceBlock = Amount * playerCount;
+            await CreatureCmd.GainBlock(Owner, iceBlock, ValueProp.Unpowered, null, fast: true);
+            _iceShieldActiveThisRound = true;
+        }
+        else
+        {
+            _iceShieldActiveThisRound = false;
+        }
+    }
+
+    public override async Task AfterBlockBroken(PlayerChoiceContext choiceContext, Creature target, Creature? breaker)
+    {
+        if (!_iceShieldActiveThisRound || target != Owner || Owner == null) return;
+
+        _iceShieldActiveThisRound = false;
+        Flash();
+        ICombatState? combatState = Owner.CombatState;
+        if (combatState == null) return;
+
+        foreach (Creature p in combatState.PlayerCreatures.Where(c => c.IsAlive && !c.IsPet))
+        {
+            await ApplyChillAsync(choiceContext, p, Owner);
+        }
+    }
+
+    public override async Task AfterDamageReceived(
+        PlayerChoiceContext choiceContext,
+        Creature target,
+        DamageResult result,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource)
+    {
+        if (Owner == null) return;
+
+        // 保底偵測冰甲歸零
+        if (target == Owner && _iceShieldActiveThisRound && Owner.Block <= 0)
+        {
+            _iceShieldActiveThisRound = false;
+            ICombatState? cs = Owner.CombatState;
+            if (cs != null)
+            {
+                foreach (Creature p in cs.PlayerCreatures.Where(c => c.IsAlive && !c.IsPet))
+                {
+                    await ApplyChillAsync(choiceContext, p, Owner);
+                }
+            }
+        }
+
+        // 霜星造成未被格擋的破甲傷害時，賦予受擊玩家 1 層【寒冷】
+        if (dealer == Owner && target != null && target.IsPlayer && !target.IsPet && target.IsAlive && result.UnblockedDamage > 0)
+        {
+            await ApplyChillAsync(choiceContext, target, Owner);
+        }
+    }
+}
+
+/// <summary>
+/// 自訂狀態 22（霜星衍生負面）：寒冷（永續；每層使玩家造成傷害降低 10%，疊滿 5 層立刻轉化為【凍結】）
+/// </summary>
+public sealed class ChillPower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Debuff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "CHILL_EFFECT.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "CHILL_EFFECT.description");
+            loc.Add("Amount", Amount);
+            loc.Add("Percent", Math.Min(90, Amount * 10));
+            return loc;
+        }
+    }
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (dealer != Owner || Owner == null || Amount <= 0 || target?.Side != CombatSide.Enemy)
+        {
+            return 1m;
+        }
+
+        return Math.Max(0.10m, 1m - (Amount * 0.10m));
+    }
+}
+
+/// <summary>
+/// 自訂狀態 23（霜星衍生負面）：凍結（持續 1 個玩家回合：傷害降低 50%，且本回合只能打出技能牌！）
+/// </summary>
+public sealed class FrozenPower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Debuff;
+    public override PowerStackType StackType => PowerStackType.Single;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "FROZEN_EFFECT.title");
+
+    public override LocString Description =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "FROZEN_EFFECT.description");
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (dealer != Owner || Owner == null || target?.Side != CombatSide.Enemy)
+        {
+            return 1m;
+        }
+
+        return 0.50m;
+    }
+
+    public override bool ShouldPlay(CardModel card, AutoPlayType autoPlayType)
+    {
+        if (card?.Owner?.Creature != Owner)
+        {
+            return true;
+        }
+
+        return card.Type == CardType.Skill;
+    }
+
+    public override async Task BeforeSideTurnEnd(
+        PlayerChoiceContext choiceContext,
+        CombatSide side,
+        IEnumerable<Creature> participants)
+    {
+        if (side == CombatSide.Player && Owner != null && Owner.IsAlive)
+        {
+            await PowerCmd.Remove(this);
+        }
     }
 }
 

@@ -180,6 +180,19 @@ public static class DifficultyHudPanel
         header.AddChild(titleLabel);
         state.TitleLabel = titleLabel;
 
+        var statsButton = new Button
+        {
+            Text = "數值",
+            CustomMinimumSize = new Vector2(54f, 0f)
+        };
+        TacticalTheme.ApplyButtonStyle(statsButton, TacticalButtonKind.GoldPrimary, 13);
+        statsButton.Pressed += () =>
+        {
+            state.Tooltip.Hide();
+            PlayerStatsOverlay.Open(parent);
+        };
+        header.AddChild(statsButton);
+
         var codexButton = new Button
         {
             Text = "圖鑑",

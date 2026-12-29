@@ -117,6 +117,46 @@ public sealed record CollectibleEffectSpec
 
     /// <summary>每場戰鬥勝利後額外獲得的金幣（生還者合約）。</summary>
     public int VictoryGold { get; init; }
+
+    // === v0.14.0 新增 12 件藏品固定屬性與機制效果（避免無腦疊乘算百分比） ===
+    /// <summary>諸王的冠冕：壓血 ≤50% 時開戰給予的力量與敏捷（集齊 ≥3 件國王藏品時翻倍）。</summary>
+    public int KingCrownStrengthDex { get; init; }
+
+    /// <summary>每場戰鬥開始常駐獲得的力量（「刀舞」）。</summary>
+    public int CombatStartStrength { get; init; }
+
+    /// <summary>每場戰鬥開始常駐獲得的敏捷（漆黑的舞鞋）。</summary>
+    public int CombatStartDexterity { get; init; }
+
+    /// <summary>每場戰鬥開始常駐獲得的人工製品（生命之水）。</summary>
+    public int CombatStartArtifact { get; init; }
+
+    /// <summary>《大靜謐》：每場戰鬥開始時所有敵人最大生命直接降低比例（例如 0.15 = -15%）。</summary>
+    public decimal CombatStartEnemyMaxHpReductionFraction { get; init; }
+
+    /// <summary>皇帝的收藏：每次打出能力牌對全體敵人造成的非攻擊傷害與獲得護甲。</summary>
+    public int PowerPlayAoeDamage { get; init; }
+    public int PowerPlayBlock { get; init; }
+
+    /// <summary>敘拉古人的憤怒：每回合首次花費 ≥2 能量出牌時獲得的能量與抽牌。</summary>
+    public int HighCostFirstCardEnergy { get; init; }
+    public int HighCostFirstCardDraw { get; init; }
+
+    /// <summary>漆黑的舞鞋：每打出 1 張攻擊牌獲得的護甲。</summary>
+    public int AttackPlayGrantBlock { get; init; }
+
+    /// <summary>投幣玩具：每持有 150 金幣開戰獲得的力量與敏捷（及上限）。</summary>
+    public int StrengthDexPer150Gold { get; init; }
+    public int StrengthDexPer150GoldCap { get; init; }
+
+    /// <summary>無須壓血、每回合開始常駐獲得的護甲（生命之水）。</summary>
+    public int UnconditionalTurnStartBlock { get; init; }
+
+    /// <summary>無須壓血、第 1 回合常駐額外抽牌（皇家利口酒）。</summary>
+    public int UnconditionalFirstTurnDrawBonus { get; init; }
+
+    /// <summary>幸運硬幣：每次進入非戰鬥節點（商店／事件／營火／寶箱）額外獲得的金幣。</summary>
+    public int NonCombatRoomGold { get; init; }
 }
 
 public sealed record CollectibleDefinition(
@@ -178,6 +218,24 @@ public sealed class CollectibleAggregate
     public int VictoryHeal { get; init; }
     public int VictoryGold { get; init; }
 
+    public int KingCrownStrengthDex { get; init; }
+    public int CombatStartStrength { get; init; }
+    public int CombatStartDexterity { get; init; }
+    public int CombatStartArtifact { get; init; }
+    public decimal CombatStartEnemyMaxHpReductionFraction { get; init; }
+    public int PowerPlayAoeDamage { get; init; }
+    public int PowerPlayBlock { get; init; }
+    public int HighCostFirstCardEnergy { get; init; }
+    public int HighCostFirstCardDraw { get; init; }
+    public int AttackPlayGrantBlock { get; init; }
+    public int StrengthDexPer150Gold { get; init; }
+    public int StrengthDexPer150GoldCap { get; init; }
+    public int UnconditionalTurnStartBlock { get; init; }
+    public int UnconditionalFirstTurnDrawBonus { get; init; }
+    public int NonCombatRoomGold { get; init; }
+
+    public bool HasKingThreePieceBonus => KingPieceCount >= 3;
+
     /// <summary>國王套裝壓血判定（生命值 ≤ 50% 最大生命時啟動）。</summary>
     public static bool IsLowHpActive(int currentHp, int maxHp) =>
         maxHp > 0 && currentHp > 0 && currentHp * 2 <= maxHp;
@@ -197,10 +255,38 @@ public sealed class CollectibleAggregate
         IsLowHpActive(currentHp, maxHp) ? CombatStartBlock : 0;
 
     public int GetEffectiveTurnStartBlock(int currentHp, int maxHp) =>
-        IsLowHpActive(currentHp, maxHp) ? TurnStartBlock : 0;
+        UnconditionalTurnStartBlock + (IsLowHpActive(currentHp, maxHp) ? TurnStartBlock : 0);
 
     public int GetEffectiveFirstTurnDrawBonus(int currentHp, int maxHp) =>
-        IsLowHpActive(currentHp, maxHp) ? FirstTurnDrawBonus : 0;
+        UnconditionalFirstTurnDrawBonus + (IsLowHpActive(currentHp, maxHp) ? FirstTurnDrawBonus : 0);
+
+    public int CalculateGoldStrengthDexBonus(int currentGold)
+    {
+        if (StrengthDexPer150Gold <= 0 || currentGold < 150)
+        {
+            return 0;
+        }
+
+        int stacks = currentGold / 150;
+        int raw = stacks * StrengthDexPer150Gold;
+        return StrengthDexPer150GoldCap > 0 ? Math.Min(raw, StrengthDexPer150GoldCap) : raw;
+    }
+
+    public int GetEffectiveKingCrownStrengthDex(int currentHp, int maxHp)
+    {
+        if (KingCrownStrengthDex <= 0 || !IsLowHpActive(currentHp, maxHp))
+        {
+            return 0;
+        }
+
+        return HasKingThreePieceBonus ? KingCrownStrengthDex * 2 : KingCrownStrengthDex;
+    }
+
+    public int GetEffectiveCombatStartStrength(int currentHp, int maxHp, int currentGold) =>
+        CombatStartStrength + GetEffectiveKingCrownStrengthDex(currentHp, maxHp) + CalculateGoldStrengthDexBonus(currentGold);
+
+    public int GetEffectiveCombatStartDexterity(int currentHp, int maxHp, int currentGold) =>
+        CombatStartDexterity + GetEffectiveKingCrownStrengthDex(currentHp, maxHp) + CalculateGoldStrengthDexBonus(currentGold);
 
     public decimal CalculateGoldAttackBonus(int currentGold)
     {
@@ -323,6 +409,14 @@ public static class CollectibleCatalog
             "「最後一道防線破碎之際，戒環會為瀕危的王者承擔餘波。」",
             "【需生命 ≤50% 生效】每回合首次受到敵方破甲傷害時，立刻獲得 12 點護甲並對攻擊者施加 2 層虛弱。【國王套裝 ≥2 件且生命 ≤50%：每回合能量 +1、攻擊 +10%】",
             new() { GuardRingBlock = 12, GuardRingWeak = 2 }),
+        new(
+            "crown_of_kings",
+            "諸王的冠冕",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.King,
+            "「它輕若無物，卻壓垮了無數自詡為王的背脊。」",
+            "【需生命 ≤50% 生效】每場戰鬥開始獲得 +3 力量與 +3 敏捷；若已集齊 ≥3 件國王藏品，壓血時改為獲得 +6 力量與 +6 敏捷！【國王套裝 ≥2 件且生命 ≤50%：每回合能量 +1、攻擊 +10%】",
+            new() { KingCrownStrengthDex = 3 }),
 
         // === 🏆 超稀有傳說藏品（5 件） ===
         new(
@@ -494,7 +588,100 @@ public static class CollectibleCatalog
             "「羅德島辦公室裡的同款熱水壺，有人經常大半夜用熱水壺煮泡麵吃，這種生活習慣不是很健康……」",
             "立刻回復 15% 最大生命，且在營火（休息處）的回血量額外 +30%。",
             new() { RestSiteHealMultiplier = 1.30m },
-            new ContractSignupReward { HealPercent = 0.15m })
+            new ContractSignupReward { HealPercent = 0.15m }),
+
+        // === 🌟 v0.14.0 擴充 11 件經典方舟肉鴿藏品（合計 36 件：強調固定屬性、資源與機制聯動） ===
+        new(
+            "blade_dance",
+            "「刀舞」",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.Offense,
+            "「舞台上的刀光轉瞬即逝，只有最敏捷的舞者能接住它的節拍。」",
+            "每場戰鬥開始常駐獲得 +3 力量，且第 1 回合額外獲得 +1 點能量。",
+            new() { CombatStartStrength = 3, FirstTurnEnergyBonus = 1 }),
+        new(
+            "the_great_silence",
+            "《大靜謐》",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.Offense,
+            "「一幅描繪伊比利亞黃金時代驟然崩塌的畫作，令所有目擊者陷入深沉的死寂。」",
+            "每場戰鬥開始時，所有敵人的最大生命值直接降低 15%（戰場壓制，無須疊乘算傷害）。",
+            new() { CombatStartEnemyMaxHpReductionFraction = 0.15m }),
+        new(
+            "emperors_collection",
+            "皇帝的收藏",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.Offense,
+            "「高盧皇室曾經引以為傲的戰利品盒，如今只剩下冷冽的金屬寒芒。」",
+            "每場戰鬥中你每打出 1 張能力牌（Power），立刻對全體敵人造成 12 點非攻擊傷害並獲得 6 點護甲。",
+            new() { PowerPlayAoeDamage = 12, PowerPlayBlock = 6 }),
+        new(
+            "wrath_of_siracusans",
+            "敘拉古人的憤怒",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Offense,
+            "「這道巧克力義大利麵足以讓任何一位純正的敘拉古人瞬間暴走。」",
+            "每回合你首次實際花費 ≥2 點能量打出卡牌後，立刻回復 +1 點能量並抽 1 張牌。",
+            new() { HighCostFirstCardEnergy = 1, HighCostFirstCardDraw = 1 }),
+        new(
+            "pitch_black_shoes",
+            "漆黑的舞鞋",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Defense,
+            "「與潔白舞鞋成對的黑曜石舞鞋，沉穩的舞步讓攻防化為一體。」",
+            "每場戰鬥開始常駐獲得 +2 敏捷，且每打出 1 張攻擊牌立刻獲得 2 點護甲。",
+            new() { CombatStartDexterity = 2, AttackPlayGrantBlock = 2 }),
+        new(
+            "water_of_life",
+            "生命之水",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Defense,
+            "「純度高達 96% 的烏薩斯烈酒，喝下一口便再也感覺不到任何負面狀態。」",
+            "每場戰鬥開始獲得 1 層人工製品（Artifact），且每回合開始常駐獲得 4 點護甲。",
+            new() { CombatStartArtifact = 1, UnconditionalTurnStartBlock = 4 }),
+        new(
+            "royal_liqueur",
+            "皇家利口酒",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Defense,
+            "「封存於高盧王宮地窖的珍釀，開瓶即能喚醒全身戰意。」",
+            "每場戰鬥第 1 回合額外獲得 +1 點能量並多抽 1 張牌，且你的所有治療效果額外 +20%。",
+            new() { FirstTurnEnergyBonus = 1, UnconditionalFirstTurnDrawBonus = 1, HealMultiplier = 1.20m }),
+        new(
+            "coin_operated_toy",
+            "投幣玩具",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Economy,
+            "「只要往底座投進足夠的金幣，這尊發條騎士就會永不知疲倦地揮舞長槍。」",
+            "每持有 150 金幣，每場戰鬥開始常駐獲得 +1 力量與 +1 敏捷（最高各疊加至 +4）。",
+            new() { StrengthDexPer150Gold = 1, StrengthDexPer150GoldCap = 4 }),
+        new(
+            "lucky_coin",
+            "幸運硬幣",
+            CollectibleRarity.Common,
+            CollectibleCategory.Economy,
+            "「正面代表好運，反面也是好運——前提是你別讓人檢查這枚籌碼。」",
+            "立刻獲得 80 金幣；之後每進入 1 個非戰鬥節點（商店／事件／營火／寶箱），額外獲得 +15 金幣。",
+            new() { NonCombatRoomGold = 15 },
+            new ContractSignupReward { Gold = 80 }),
+        new(
+            "originium_iris",
+            "源石鳶尾花",
+            CollectibleRarity.Common,
+            CollectibleCategory.Economy,
+            "「在災變廢墟中綻放的金色源石花束，既是警示也是希望的象徵。」",
+            "立刻獲得最大生命 +10 並隨機升級 1 張牌；之後每場戰鬥勝利額外回復 3 HP。",
+            new() { VictoryHeal = 3 },
+            new ContractSignupReward { MaxHpBonus = 10, RandomUpgrades = 1 }),
+        new(
+            "gaul_bank_cheque",
+            "高盧銀行支票",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Economy,
+            "「雖然帝國早已傾覆，但在黑市裡這張支票依然擁有驚人的購買力。」",
+            "立刻獲得 220 金幣，且商店內所有商品價格額外 -15%。",
+            new() { ShopPriceMultiplier = 0.85m },
+            new ContractSignupReward { Gold = 220 })
     ];
 
     private static readonly Dictionary<string, CollectibleDefinition> ById =
@@ -519,6 +706,10 @@ public static class CollectibleCatalog
         int unspentToBlk = 0, ringBlk = 0, ringWeak = 0, startVuln = 0, startWeak = 0;
         int maxEnergy = 0, firstEnergy = 0, firstDraw = 0, earlyDraw = 0, shuffleBlk = 0;
         int vicHeal = 0, vicGold = 0;
+        int kingCrownStrDex = 0, startStr = 0, startDex = 0, startArt = 0;
+        decimal enemyMaxHpCut = 0m;
+        int pwrAoe = 0, pwrBlk = 0, hiEnergy = 0, hiDraw = 0, atkBlk = 0;
+        int goldStrDex = 0, goldStrDexCap = 0, uncondTurnBlk = 0, uncondFirstDraw = 0, nonCombatGold = 0;
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (string id in ownedIds)
@@ -568,6 +759,22 @@ public static class CollectibleCatalog
             restMult *= e.RestSiteHealMultiplier;
             vicHeal += e.VictoryHeal;
             vicGold += e.VictoryGold;
+
+            kingCrownStrDex += e.KingCrownStrengthDex;
+            startStr += e.CombatStartStrength;
+            startDex += e.CombatStartDexterity;
+            startArt += e.CombatStartArtifact;
+            enemyMaxHpCut = Math.Min(0.40m, enemyMaxHpCut + e.CombatStartEnemyMaxHpReductionFraction);
+            pwrAoe += e.PowerPlayAoeDamage;
+            pwrBlk += e.PowerPlayBlock;
+            hiEnergy += e.HighCostFirstCardEnergy;
+            hiDraw += e.HighCostFirstCardDraw;
+            atkBlk += e.AttackPlayGrantBlock;
+            goldStrDex += e.StrengthDexPer150Gold;
+            goldStrDexCap += e.StrengthDexPer150GoldCap;
+            uncondTurnBlk += e.UnconditionalTurnStartBlock;
+            uncondFirstDraw += e.UnconditionalFirstTurnDrawBonus;
+            nonCombatGold += e.NonCombatRoomGold;
         }
 
         return new CollectibleAggregate
@@ -605,7 +812,22 @@ public static class CollectibleCatalog
             HealMultiplier = healMult,
             RestSiteHealMultiplier = restMult,
             VictoryHeal = vicHeal,
-            VictoryGold = vicGold
+            VictoryGold = vicGold,
+            KingCrownStrengthDex = kingCrownStrDex,
+            CombatStartStrength = startStr,
+            CombatStartDexterity = startDex,
+            CombatStartArtifact = startArt,
+            CombatStartEnemyMaxHpReductionFraction = enemyMaxHpCut,
+            PowerPlayAoeDamage = pwrAoe,
+            PowerPlayBlock = pwrBlk,
+            HighCostFirstCardEnergy = hiEnergy,
+            HighCostFirstCardDraw = hiDraw,
+            AttackPlayGrantBlock = atkBlk,
+            StrengthDexPer150Gold = goldStrDex,
+            StrengthDexPer150GoldCap = goldStrDexCap,
+            UnconditionalTurnStartBlock = uncondTurnBlk,
+            UnconditionalFirstTurnDrawBonus = uncondFirstDraw,
+            NonCombatRoomGold = nonCombatGold
         };
     }
 

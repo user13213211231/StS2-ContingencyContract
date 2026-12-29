@@ -171,11 +171,13 @@ public static class CollectibleSelectionOverlay
         titleLbl.AddThemeColorOverride("font_color", TacticalTheme.TextPrimary);
         titleCol.AddChild(titleLbl);
 
-        string kingHint = currentAgg.HasKingSetBonus
-            ? "👑【王者威儀】套裝已集齊（生命 ≤50% 啟動：能量 +1、攻擊 +10%）"
-            : currentAgg.KingPieceCount == 1
-                ? "👑 已持有 1 件國王藏品：再選 1 件解鎖【王者威儀】（全部國王件需壓血 ≤50% 生效）！"
-                : "每人獨立挑選 1 件專屬藏品（整局常駐生效，國王套裝需壓血 ≤50% 生效）";
+        string kingHint = currentAgg.KingPieceCount >= 3
+            ? $"👑【王者威儀】已集齊 {currentAgg.KingPieceCount}/5 件（≤50% 血啟動：能量 +1、攻擊 +10%，諸王冠冕加碼 +6力/+6敏）"
+            : currentAgg.HasKingSetBonus
+                ? $"👑【王者威儀】套裝已集齊 {currentAgg.KingPieceCount}/5 件（≤50% 血啟動：能量 +1、攻擊 +10%；集滿 3 件可強化諸王冠冕）"
+                : currentAgg.KingPieceCount == 1
+                    ? "👑 已持有 1/5 件國王藏品：再選 1 件解鎖【王者威儀】（全部國王件需壓血 ≤50% 生效）！"
+                    : "每人獨立挑選 1 件專屬藏品（共 36 件常駐生效，國王套裝需壓血 ≤50% 生效）";
 
         var descLbl = new Label
         {

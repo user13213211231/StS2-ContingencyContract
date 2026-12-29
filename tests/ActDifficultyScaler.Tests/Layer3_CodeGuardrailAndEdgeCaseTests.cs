@@ -118,7 +118,7 @@ public sealed class Layer3_CodeGuardrailAndEdgeCaseTests
     {
         int start = source.IndexOf(signaturePrefix, StringComparison.Ordinal);
         Assert.True(start >= 0, $"找不到函式簽名：{signaturePrefix}");
-        int end = Math.Min(source.Length, start + 1400);
+        int end = Math.Min(source.Length, start + 2400);
         return source[start..end];
     }
 

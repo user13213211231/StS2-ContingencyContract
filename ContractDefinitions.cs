@@ -133,6 +133,40 @@ public sealed record ContractEffectSpec
     /// <summary>復仇：火與鋼 — 每場戰鬥僅指定 1 隻核心敵人（血量最高者）獲得人工製品與火與鋼（避免小怪群全員鎖血）。</summary>
     public int FireAndSteelSingleTargetPercent { get; init; }
 
+    /// <summary>自在：破桎而出 — 單一核心敵人第 2 回合起獲 40×人數持久護甲（回合結束不消失，未破每回合+3力，破甲後隔1回合再獲）。</summary>
+    public int ApexZizaiSingleTargetBlock { get; init; }
+
+    /// <summary>曼弗雷德：提卡茲新生 — 全體敵人每回合獲 50% 全傷閃避盾（1~2人 1層 / 3人+ 2層），破盾則下回合不恢復。</summary>
+    public bool ManfredDodgeActive { get; init; }
+
+    /// <summary>血騎士：沸血 — 每死去 1 名敵方友軍，其餘存活敵人獲得 +N 力量。</summary>
+    public int EnemyDeathAllyStrength { get; init; }
+
+    /// <summary>深溟：硬殼與利齒 — 敵方造成未被格擋（破甲）傷害時，攻擊者額外獲得 +N 層荊棘。</summary>
+    public int EnemyUnblockedHitGainThorns { get; init; }
+
+    /// <summary>霜星：永凍寒潮 — 單一核心敵人偶數回合獲 10×人數冰甲，破冰甲給全隊 1 層寒冷、破甲傷給目標 1 層寒冷（5 層轉凍結）。</summary>
+    public int FrostNovaSingleTargetBlock { get; init; }
+
+    /// <summary>目標：偏折力場 — 基礎層數與多人每額外 1 名玩家增加的層數（總次數耗盡即暈眩 1 回合）。</summary>
+    public int DeflectionFieldBaseStacks { get; init; }
+    public int DeflectionFieldPerExtraPlayer { get; init; }
+
+    /// <summary>目標：戰場幽靈 — 多怪戰後排 1 隻敵人獲隱匿單體減傷比例（AOE 破隱並附 2 易傷）。</summary>
+    public int BattlefieldGhostPercent { get; init; }
+
+    /// <summary>環境：腐蝕氣體 — 玩家非攻擊傷害（毒／充能球／能力／藏品直傷）額外加成比例。</summary>
+    public decimal PlayerNonAttackDamageBonusFraction { get; init; }
+
+    /// <summary>目標：違約金 — 回合結束每 1 點未花能量給全體敵人補甲；花光能量（剩 0）下回合額外抽牌。</summary>
+    public int BreachPenaltyEnemyBlockPerEnergy { get; init; }
+    public int BreachPenaltyZeroEnergyBonusDraw { get; init; }
+
+    /// <summary>源石環境：目的性侵蝕 — 打出能力牌時全體敵人獲甲與力量，玩家立刻回復能量。</summary>
+    public int TargetedErosionEnemyBlock { get; init; }
+    public int TargetedErosionEnemyStrength { get; init; }
+    public int TargetedErosionPlayerEnergy { get; init; }
+
     /// <summary>目標：傳令兵指令 — 多怪戰隨機 1 隻敵人開全場光環，擊殺後令其餘敵人虛弱。</summary>
     public int HeraldAuraPercent { get; init; }
 
@@ -279,32 +313,29 @@ public static class ContractCatalog
                 new ContractSignupReward { Gold = 150, HealPercent = 0.25m })
         ], PreviewIconFile: "power_fire_steel.png", IsApex: true),
 
-        BuildFamily("apex_zizai", "自在：破桎而出", "CC#7 松煙行動：奇數回合蓄盾強化，當回合破盾可打斷並附加易傷", ContractCategory.Apex,
+        BuildFamily("apex_zizai", "自在：破桎而出", "CC#7 松煙行動：每場指定 1 隻敵人第 2 回合蓄起 40×人數 持久護甲（不消失，未破每回合 +3 力，破甲隔 1 回合再獲）", ContractCategory.Apex,
         [
             Tier("apex_zizai_3", "apex_zizai", "自在：破桎而出",
-                "全體敵人最大生命 +25%、開場獲得【破桎蓄盾】：每逢奇數回合開局獲得 14 × 玩家人數 點護甲（每週期衰減 20%，最低 20%）。若該回合成功擊破護甲，立刻打斷強化並令其獲得 2 層易傷；未破盾則敵方回合 +3 力量。",
-                ContractCategory.Apex, 3, 900,
+                "全體敵人最大生命 +25%，並於每場戰鬥指定 1 隻核心敵人獲得【破桎而出】：第 2 回合獲得 40 × 玩家人數 點持久護甲（回合結束時護甲不再消失）；護甲未被擊破時每回合結束獲得 +3 力量；擊破後隔 1 回合再次獲得護甲。",
+                ContractCategory.Apex, 3, 940,
                 new()
                 {
                     EnemyHpBonus = 0.25m,
-                    EnemyStartPowers = [new(typeof(ZizaiShieldPower), 14)]
+                    ApexZizaiSingleTargetBlock = 40
                 },
                 new ContractSignupReward { RandomRelics = 1, HealPercent = 0.20m })
         ], PreviewIconFile: "power_zizai_shield.png", IsApex: true),
 
-        BuildFamily("apex_manfred", "曼弗雷德：提卡茲新生", "CC#10 塵環行動：軍事訓練高頻閃避（用低費小牌先破閃避再爆發）", ContractCategory.Apex,
+        BuildFamily("apex_manfred", "曼弗雷德：提卡茲新生", "CC#10 塵環行動：全體獲 50% 全傷閃避盾（1~2 人 1 層／3 人+ 2 層），當回合打破則下回合不恢復", ContractCategory.Apex,
         [
             Tier("apex_manfred_3", "apex_manfred", "曼弗雷德：提卡茲新生",
-                "全體敵人最大生命 +25%、開場獲得 1 層人工製品與【軍事訓練 2】：每回合前 2 次受到的攻擊傷害大幅閃避降低 60%（每回合開始自動刷新）。",
-                ContractCategory.Apex, 3, 920,
+                "全體敵人最大生命 +25%、開場獲得 1 層人工製品與【軍事訓練】：每回合獲得 50% 閃避全部傷害的護盾（1~2 人為 1 層，3 人以上為 2 層；單張多段牌每段皆各自消耗 1 層）。若玩家回合結束時護盾已被打破，則下回合不恢復護盾，下下回合才重新獲得！",
+                ContractCategory.Apex, 3, 940,
                 new()
                 {
                     EnemyHpBonus = 0.25m,
-                    EnemyStartPowers =
-                    [
-                        new(typeof(ArtifactPower), 1),
-                        new(typeof(MilitaryTrainingPower), 2)
-                    ]
+                    EnemyStartPowers = [new(typeof(ArtifactPower), 1)],
+                    ManfredDodgeActive = true
                 },
                 new ContractSignupReward { RandomUpgrades = 2, Gold = 100 })
         ], PreviewIconFile: "power_military_training.png", IsApex: true),
@@ -341,30 +372,32 @@ public static class ContractCatalog
                 new ContractSignupReward { MaxHpBonus = 10, Gold = 140 })
         ], PreviewIconFile: "power_knight_training.png", IsApex: true),
 
-        BuildFamily("apex_shredding_blade", "利刃：絞碎利刃", "CC#2 利刃行動：敵方進攻火力與多段連擊全面強化", ContractCategory.Apex,
+        BuildFamily("apex_shredding_blade", "利刃：絞碎利刃", "CC#2 利刃行動：血攻雙 +20% 並 +2 力量，低於 30% 血量再額外增傷 10%", ContractCategory.Apex,
         [
             Tier("apex_shredding_blade_3", "apex_shredding_blade", "利刃：絞碎利刃",
-                "全體敵人攻擊傷害額外 +15%（仍受上限保護），且戰鬥開始時所有敵人獲得 +1 力量與 1 層【連擊過載】（多段攻擊段數 +1）。",
-                ContractCategory.Apex, 3, 860,
+                "全體敵人最大生命 +20%、攻擊傷害 +20%（仍受上限保護），且戰鬥開始時獲得 +2 力量與【絞碎利刃】：當敵人生命值低於 30% 時，攻擊傷害額外再提升 +10%！",
+                ContractCategory.Apex, 3, 910,
                 new()
                 {
-                    EnemyAttackBonus = 0.15m,
+                    EnemyHpBonus = 0.20m,
+                    EnemyAttackBonus = 0.20m,
                     EnemyStartPowers =
                     [
-                        new(typeof(StrengthPower), 1),
-                        new(typeof(MultiHitOverloadPower), 1)
+                        new(typeof(StrengthPower), 2),
+                        new(typeof(ShreddingBladePower), 10)
                     ]
                 },
                 new ContractSignupReward { RandomRelics = 1 })
-        ], PreviewIconFile: "power_multi_hit.png", IsApex: true),
+        ], PreviewIconFile: "power_shredding.png", IsApex: true),
 
-        BuildFamily("apex_iron_carapace", "鉛封：堅甲隨身", "CC#4 鉛封行動：首回合免傷與逐回合衰減重甲", ContractCategory.Apex,
+        BuildFamily("apex_iron_carapace", "鉛封：堅甲隨身", "CC#4 鉛封行動：血量 +20%、首回合免傷與逐回合衰減重甲", ContractCategory.Apex,
         [
             Tier("apex_iron_carapace_3", "apex_iron_carapace", "鉛封：堅甲隨身",
-                "全體敵人開場獲得【鐵壁防禦】（第 1 回合攻擊免傷 55%）、每回合結束獲得 6 × 玩家人數 點護甲（每回合衰減 20%，最低 20%），且玩家所有攻擊傷害降低 10%。",
-                ContractCategory.Apex, 3, 850,
+                "全體敵人最大生命 +20%、開場獲得【鐵壁防禦】（第 1 回合攻擊免傷 55%）、每回合結束獲得 6 × 玩家人數 點護甲（每回合衰減 20%，最低 20%），且玩家所有攻擊傷害降低 10%。",
+                ContractCategory.Apex, 3, 880,
                 new()
                 {
+                    EnemyHpBonus = 0.20m,
                     EnemyStartPowers = [new(typeof(FirstTurnGuardPower), 55)],
                     EnemyEndTurnBlock = 6,
                     PlayerAttackMultiplier = 0.90m
@@ -372,34 +405,38 @@ public static class ContractCatalog
                 new ContractSignupReward { RandomUpgrades = 2 })
         ], PreviewIconFile: "power_iron_guard.png", IsApex: true),
 
-        BuildFamily("apex_blood_knight", "血騎士：沸血", "卡西米爾競技場傳奇：破甲吸血與長戰狂暴", ContractCategory.Apex,
+        BuildFamily("apex_blood_knight", "血騎士：沸血", "卡西米爾競技場傳奇：血量 +25%、破甲吸血、長戰狂暴＋每陣亡 1 名敵友其餘敵人 +3 力量", ContractCategory.Apex,
         [
             Tier("apex_blood_knight_3", "apex_blood_knight", "血騎士：沸血",
-                "全體敵人開場獲得【嗜血反撲 70%】（破甲傷害回血 70%），且第 5 回合起每回合開始獲得 +2 力量與 7 × 玩家人數 點護甲（該護甲自第 5 回合起每回合衰減 20%，最低 20%）。",
-                ContractCategory.Apex, 3, 890,
+                "全體敵人最大生命 +25%、開場獲得【嗜血反撲 70%】（破甲傷害回血 70%），第 5 回合起每回合開始獲得 +2 力量與 7 × 玩家人數 護甲（逐回合衰減 20%）；且每死去 1 名敵方友軍，場上其餘存活敵人立刻獲得 +3 力量！",
+                ContractCategory.Apex, 3, 940,
                 new()
                 {
+                    EnemyHpBonus = 0.25m,
                     EnemyStartPowers = [new(typeof(BloodthirstPower), 70)],
                     EnemyEnrageStartRound = 5,
                     EnemyEnrageStrength = 2,
-                    EnemyEnrageBlock = 7
+                    EnemyEnrageBlock = 7,
+                    EnemyDeathAllyStrength = 3
                 },
                 new ContractSignupReward { MaxHpBonus = 12 })
         ], PreviewIconFile: "power_bloodthirst.png", IsApex: true),
 
-        BuildFamily("apex_deep_sea", "深溟：硬殼與利齒", "潮曦作戰終極指標：荊棘反傷、抵抗與我方防禦壓制", ContractCategory.Apex,
+        BuildFamily("apex_deep_sea", "深溟：硬殼與利齒", "潮曦作戰終極指標：血量 +20%、3 層荊棘＋1 人工製品＋破甲命中再長荊棘＋玩家格擋壓制", ContractCategory.Apex,
         [
             Tier("apex_deep_sea_3", "apex_deep_sea", "深溟：硬殼與利齒",
-                "全體敵人開場獲得 2 層荊棘與 1 層人工製品，且玩家獲得的所有格擋值降低 15%（四捨五入）。",
-                ContractCategory.Apex, 3, 870,
+                "全體敵人最大生命 +20%、開場獲得 3 層荊棘與 1 層人工製品，玩家獲得的所有格擋值降低 15%（四捨五入）；且每當敵人對玩家造成未被格擋（破甲）傷害時，該敵人額外再獲得 +1 層荊棘！",
+                ContractCategory.Apex, 3, 930,
                 new()
                 {
+                    EnemyHpBonus = 0.20m,
                     EnemyStartPowers =
                     [
-                        new(typeof(ThornsPower), 2),
+                        new(typeof(ThornsPower), 3),
                         new(typeof(ArtifactPower), 1)
                     ],
-                    PlayerBlockMultiplier = 0.85m
+                    PlayerBlockMultiplier = 0.85m,
+                    EnemyUnblockedHitGainThorns = 1
                 },
                 new ContractSignupReward { Gold = 180, RandomUpgrades = 1 })
         ], IsApex: true),
@@ -417,6 +454,19 @@ public static class ContractCatalog
                 },
                 new ContractSignupReward { RandomRelics = 1, Gold = 100 })
         ], PreviewIconFile: "power_mecha_overload.png", IsApex: true),
+
+        BuildFamily("apex_frostnova", "霜星：永凍寒潮", "雪怪小隊終極指標：每場指定 1 隻敵人偶數回合蓄 10×人數 冰甲，破冰甲給全隊寒冷、破甲傷給單體寒冷（5 層轉凍結）", ContractCategory.Apex,
+        [
+            Tier("apex_frostnova_3", "apex_frostnova", "霜星：永凍寒潮",
+                "全體敵人最大生命 +25%，並於每場戰鬥指定 1 隻核心敵人獲得【永凍寒潮】：每逢偶數回合（第 2、4、6…回合）獲得 10 × 玩家人數 點冰甲。冰甲被擊破時給予所有玩家 1 層【寒冷】，此敵人造成未被格擋傷害時亦賦予受擊玩家 1 層【寒冷】（【寒冷】永續使傷害 -10%／層；滿 5 層轉化為【凍結】：本回合傷害 -50% 且只能打出技能牌）！",
+                ContractCategory.Apex, 3, 950,
+                new()
+                {
+                    EnemyHpBonus = 0.25m,
+                    FrostNovaSingleTargetBlock = 10
+                },
+                new ContractSignupReward { RandomRelics = 1, Gold = 100 })
+        ], PreviewIconFile: "power_frostnova.png", IsApex: true),
 
         // === 1. 敵方強化與戰術機制類（風險與收益並存：破招回饋 ＋ 雙面刃紅利） ===
         BuildFamily("herald_command", "目標：傳令兵指令", "可破解＋正回饋：1 隻傳令兵開全場光環，擊殺後其餘敵人全體虛弱", ContractCategory.EnemyBuff,
@@ -503,19 +553,33 @@ public static class ContractCatalog
                 benefitSummary: "戰勝全隊額外回復 +7 HP")
         ], PreviewIconFile: "power_frontline.png"),
 
-        BuildFamily("deflection_field", "目標：偏折力場", "可破解＋破膜控場：整場總次數受擊減傷 50%，耗盡次數後立刻擊暈敵人 1 回合", ContractCategory.EnemyBuff,
+        BuildFamily("deflection_field", "目標：偏折力場", "可破解＋破膜控場：整場總次數受擊減傷 50%（多人自動加層），耗盡次數後立刻擊暈敵人 1 回合", ContractCategory.EnemyBuff,
         [
             Tier("deflection_field_1", "deflection_field", "目標：偏折力場 I",
-                "全體敵人開場獲得【偏折力場 3】：總計前 3 次受到攻擊傷害降低 50%（不再每回合刷新）。【破膜回饋】最後 1 層力場耗盡時，該敵人立刻陷入暈眩 1 回合！",
+                "全體敵人開場獲得【偏折力場】（單人 5 層，每多 1 名玩家額外 +2 層）：該總次數內受到攻擊傷害降低 50%（不刷新）。【破膜回饋】最後 1 層力場耗盡時，該敵人立刻陷入暈眩 1 回合！",
                 ContractCategory.EnemyBuff, 1, 130,
-                new() { EnemyStartPowers = [new(typeof(DeflectionFieldPower), 3)] },
-                benefitSummary: "打破 3 層力場：立刻擊暈該敵人 1 回合"),
+                new() { DeflectionFieldBaseStacks = 5, DeflectionFieldPerExtraPlayer = 2 },
+                benefitSummary: "打破全部力場：立刻擊暈該敵人 1 回合"),
             Tier("deflection_field_2", "deflection_field", "目標：偏折力場 II",
-                "全體敵人開場獲得【偏折力場 5】：總計前 5 次受到攻擊傷害降低 50%（不再每回合刷新）。【破膜回饋】最後 1 層力場耗盡時，該敵人立刻陷入暈眩 1 回合！",
+                "全體敵人開場獲得【偏折力場】（單人 8 層，每多 1 名玩家額外 +3 層）：該總次數內受到攻擊傷害降低 50%（不刷新）。【破膜回饋】最後 1 層力場耗盡時，該敵人立刻陷入暈眩 1 回合！",
                 ContractCategory.EnemyBuff, 2, 300,
-                new() { EnemyStartPowers = [new(typeof(DeflectionFieldPower), 5)] },
-                benefitSummary: "打破 5 層力場：立刻擊暈該敵人 1 回合")
+                new() { DeflectionFieldBaseStacks = 8, DeflectionFieldPerExtraPlayer = 3 },
+                benefitSummary: "打破全部力場：立刻擊暈該敵人 1 回合")
         ], PreviewIconFile: "power_deflection.png"),
+
+        BuildFamily("battlefield_ghost", "目標：戰場幽靈", "尖滅測試無冑盟隱匿：多怪戰後排 1 隻敵人單體減傷，AOE 命中即破隱並附加 2 層易傷", ContractCategory.EnemyBuff,
+        [
+            Tier("battlefield_ghost_1", "battlefield_ghost", "目標：戰場幽靈 I",
+                "多怪戰指定後排 1 隻敵人獲得【戰場幽靈 35%】：受到單體攻擊傷害降低 35%（單怪戰改獲 +1 力量）。【破解回饋】使用全體 AOE 攻擊命中立刻解除隱匿並施加 2 層易傷，或清光其餘敵人後自動顯形！",
+                ContractCategory.EnemyBuff, 1, 130,
+                new() { BattlefieldGhostPercent = 35 },
+                benefitSummary: "AOE 破隱：立即顯形並附 2 層易傷"),
+            Tier("battlefield_ghost_2", "battlefield_ghost", "目標：戰場幽靈 II",
+                "多怪戰指定後排 1 隻敵人獲得【戰場幽靈 50%】：受到單體攻擊傷害降低 50%（單怪戰改獲 +2 力量）。【破解回饋】使用全體 AOE 攻擊命中立刻解除隱匿並施加 2 層易傷，或清光其餘敵人後自動顯形！",
+                ContractCategory.EnemyBuff, 2, 300,
+                new() { BattlefieldGhostPercent = 50 },
+                benefitSummary: "AOE 破隱：立即顯形並附 2 層易傷")
+        ], PreviewIconFile: "power_ghost.png"),
 
         BuildFamily("enemy_hp", "源石環境：活性", "方舟經典基礎指標：提升所有敵人的最大生命值", ContractCategory.EnemyBuff,
         [
@@ -606,23 +670,23 @@ public static class ContractCatalog
                 benefitSummary: "開戰全隊 +2 力量（敵 +6）")
         ]),
 
-        BuildFamily("enemy_enrage", "源石環境：沸騰", "雙面刃：長戰敵方狂暴，前 3 回合我方享小幅速殺增傷", ContractCategory.EnemyBuff,
+        BuildFamily("enemy_enrage", "源石環境：沸騰", "雙面刃：長戰敵方狂暴，開戰給予全隊固定力量搶節奏（避免百分比乘算失衡）", ContractCategory.EnemyBuff,
         [
             Tier("enemy_enrage_1", "enemy_enrage", "源石環境：沸騰 I",
-                "第 7 回合起敵人每回合 +1 力量。【正收益】戰鬥第 1～3 回合全隊攻擊 +8%。",
+                "第 7 回合起敵人每回合 +1 力量。【正收益】每場戰鬥開始全體玩家獲得 +1 力量。",
                 ContractCategory.EnemyBuff, 1, 100,
-                new() { EnemyEnrageStartRound = 7, EnemyEnrageStrength = 1, EarlyThreeTurnsPlayerAttackBonus = 0.08m },
-                benefitSummary: "前 3 回合全隊攻擊 +8%"),
+                new() { EnemyEnrageStartRound = 7, EnemyEnrageStrength = 1, PlayerStartPowers = [new(typeof(StrengthPower), 1)] },
+                benefitSummary: "開戰全隊獲得 +1 力量"),
             Tier("enemy_enrage_2", "enemy_enrage", "源石環境：沸騰 II",
-                "第 6 回合起敵人每回合 +1 力量。【正收益】戰鬥第 1～3 回合全隊攻擊 +12%。",
+                "第 6 回合起敵人每回合 +1 力量。【正收益】每場戰鬥開始全體玩家獲得 +2 力量。",
                 ContractCategory.EnemyBuff, 2, 220,
-                new() { EnemyEnrageStartRound = 6, EnemyEnrageStrength = 1, EarlyThreeTurnsPlayerAttackBonus = 0.12m },
-                benefitSummary: "前 3 回合全隊攻擊 +12%"),
+                new() { EnemyEnrageStartRound = 6, EnemyEnrageStrength = 1, PlayerStartPowers = [new(typeof(StrengthPower), 2)] },
+                benefitSummary: "開戰全隊獲得 +2 力量"),
             Tier("enemy_enrage_3", "enemy_enrage", "源石環境：沸騰 III",
-                "第 5 回合起敵人每回合 +2 力量。【正收益】戰鬥第 1～3 回合全隊攻擊 +16%。",
+                "第 5 回合起敵人每回合 +2 力量。【正收益】每場戰鬥開始全體玩家獲得 +3 力量。",
                 ContractCategory.EnemyBuff, 3, 450,
-                new() { EnemyEnrageStartRound = 5, EnemyEnrageStrength = 2, EarlyThreeTurnsPlayerAttackBonus = 0.16m },
-                benefitSummary: "前 3 回合全隊攻擊 +16%")
+                new() { EnemyEnrageStartRound = 5, EnemyEnrageStrength = 2, PlayerStartPowers = [new(typeof(StrengthPower), 3)] },
+                benefitSummary: "開戰全隊獲得 +3 力量")
         ]),
 
         // === 2. 玩家限制類（負面懲罰 ＞ 正面收益，靠策略與收藏品破局） ===
@@ -1007,6 +1071,43 @@ public static class ContractCatalog
                 new() { EnemyStartPowers = [new(typeof(BloodthirstPower), 70)], VictoryBonusHeal = 9 },
                 benefitSummary: "戰勝全隊回復 +9 HP")
         ], PreviewIconFile: "power_bloodthirst.png"),
+
+        BuildFamily("corrosive_gas", "環境：腐蝕氣體", "PRTS 經典流派檢定：削弱攻擊牌傷害，大幅強化非攻擊傷害（毒／充能球／能力）", ContractCategory.SpecialRule,
+        [
+            Tier("corrosive_gas_3", "corrosive_gas", "環境：腐蝕氣體 III",
+                "玩家所有攻擊牌傷害降低 25%。【正收益】玩家所有非攻擊傷害（中毒、充能球、能力與藏品直傷）額外提升 +35%！",
+                ContractCategory.SpecialRule, 3, 520,
+                new() { PlayerAttackMultiplier = 0.75m, PlayerNonAttackDamageBonusFraction = 0.35m },
+                benefitSummary: "非攻擊傷害（毒／球／能力）+35%")
+        ]),
+
+        BuildFamily("breach_penalty", "目標：違約金", "尖滅測試能量控管：回合結束剩餘未花能量會幫敵人補甲，徹底花光能量下回合多抽 1 牌", ContractCategory.PlayerLimit,
+        [
+            Tier("breach_penalty_1", "breach_penalty", "目標：違約金 I",
+                "玩家回合結束時，每剩餘 1 點未使用能量使全體敵人獲得 4 × 人數 護甲。【正收益】若當回合能量完全花光（剩 0），下回合開局額外抽 +1 張牌！",
+                ContractCategory.PlayerLimit, 1, 120,
+                new() { BreachPenaltyEnemyBlockPerEnergy = 4, BreachPenaltyZeroEnergyBonusDraw = 1 },
+                benefitSummary: "花光能量（剩 0）：下回合抽 +1 牌"),
+            Tier("breach_penalty_2", "breach_penalty", "目標：違約金 II",
+                "玩家回合結束時，每剩餘 1 點未使用能量使全體敵人獲得 7 × 人數 護甲。【正收益】若當回合能量完全花光（剩 0），下回合開局額外抽 +1 張牌！",
+                ContractCategory.PlayerLimit, 2, 270,
+                new() { BreachPenaltyEnemyBlockPerEnergy = 7, BreachPenaltyZeroEnergyBonusDraw = 1 },
+                benefitSummary: "花光能量（剩 0）：下回合抽 +1 牌")
+        ]),
+
+        BuildFamily("targeted_erosion", "源石環境：目的性侵蝕", "尖滅測試高風險換能：打出能力牌時強化敵方護甲與力量，但我方立刻回能起動", ContractCategory.SpecialRule,
+        [
+            Tier("targeted_erosion_1", "targeted_erosion", "源石環境：目的性侵蝕 I",
+                "每當玩家打出 1 張能力牌（Power），全體敵人獲得 5 × 人數 護甲與 +1 力量。【正收益】打出能力牌時立刻回復 +1 點能量！",
+                ContractCategory.SpecialRule, 1, 130,
+                new() { TargetedErosionEnemyBlock = 5, TargetedErosionEnemyStrength = 1, TargetedErosionPlayerEnergy = 1 },
+                benefitSummary: "打出能力牌：立刻回復 +1 能量"),
+            Tier("targeted_erosion_2", "targeted_erosion", "源石環境：目的性侵蝕 II",
+                "每當玩家打出 1 張能力牌（Power），全體敵人獲得 9 × 人數 護甲與 +1 力量。【正收益】打出能力牌時立刻回復 +1 點能量！",
+                ContractCategory.SpecialRule, 2, 300,
+                new() { TargetedErosionEnemyBlock = 9, TargetedErosionEnemyStrength = 1, TargetedErosionPlayerEnergy = 1 },
+                benefitSummary: "打出能力牌：立刻回復 +1 能量")
+        ]),
 
         BuildFamily("mutual_multihit", "協定：雙向過載", "雙面刃：敵我雙方同時獲得多段攻擊增段（高爽感互拚局）", ContractCategory.SpecialRule,
         [
@@ -1530,6 +1631,55 @@ public sealed class ContractRunState
 
     [JsonIgnore]
     public int FireAndSteelSingleTargetPercent => ActiveDefinitions.Max(d => (int?)d.Effects.FireAndSteelSingleTargetPercent) ?? 0;
+
+    [JsonIgnore]
+    public int ApexZizaiSingleTargetBlock => ActiveDefinitions.Max(d => (int?)d.Effects.ApexZizaiSingleTargetBlock) ?? 0;
+
+    [JsonIgnore]
+    public bool ManfredDodgeActive => ActiveDefinitions.Any(d => d.Effects.ManfredDodgeActive);
+
+    [JsonIgnore]
+    public int EnemyDeathAllyStrength => ActiveDefinitions.Sum(d => d.Effects.EnemyDeathAllyStrength);
+
+    [JsonIgnore]
+    public int EnemyUnblockedHitGainThorns => ActiveDefinitions.Sum(d => d.Effects.EnemyUnblockedHitGainThorns);
+
+    [JsonIgnore]
+    public int FrostNovaSingleTargetBlock => ActiveDefinitions.Max(d => (int?)d.Effects.FrostNovaSingleTargetBlock) ?? 0;
+
+    [JsonIgnore]
+    public int DeflectionFieldBaseStacks => ActiveDefinitions.Sum(d => d.Effects.DeflectionFieldBaseStacks);
+
+    [JsonIgnore]
+    public int DeflectionFieldPerExtraPlayer => ActiveDefinitions.Sum(d => d.Effects.DeflectionFieldPerExtraPlayer);
+
+    public int GetEffectiveDeflectionFieldStacks(int playerCount)
+    {
+        if (DeflectionFieldBaseStacks <= 0) return 0;
+        int extraPlayers = Math.Max(0, playerCount - 1);
+        return DeflectionFieldBaseStacks + (extraPlayers * DeflectionFieldPerExtraPlayer);
+    }
+
+    [JsonIgnore]
+    public int BattlefieldGhostPercent => ActiveDefinitions.Max(d => (int?)d.Effects.BattlefieldGhostPercent) ?? 0;
+
+    [JsonIgnore]
+    public decimal PlayerNonAttackDamageBonusFraction => ActiveDefinitions.Sum(d => d.Effects.PlayerNonAttackDamageBonusFraction);
+
+    [JsonIgnore]
+    public int BreachPenaltyEnemyBlockPerEnergy => ActiveDefinitions.Sum(d => d.Effects.BreachPenaltyEnemyBlockPerEnergy);
+
+    [JsonIgnore]
+    public int BreachPenaltyZeroEnergyBonusDraw => ActiveDefinitions.Sum(d => d.Effects.BreachPenaltyZeroEnergyBonusDraw);
+
+    [JsonIgnore]
+    public int TargetedErosionEnemyBlock => ActiveDefinitions.Sum(d => d.Effects.TargetedErosionEnemyBlock);
+
+    [JsonIgnore]
+    public int TargetedErosionEnemyStrength => ActiveDefinitions.Sum(d => d.Effects.TargetedErosionEnemyStrength);
+
+    [JsonIgnore]
+    public int TargetedErosionPlayerEnergy => ActiveDefinitions.Sum(d => d.Effects.TargetedErosionPlayerEnergy);
 
     [JsonIgnore]
     public int HeraldAuraPercent => ActiveDefinitions.Max(d => (int?)d.Effects.HeraldAuraPercent) ?? 0;

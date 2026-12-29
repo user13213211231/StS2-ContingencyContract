@@ -12,7 +12,7 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
     [Fact]
     public void AllCollectibles_HaveUniqueIdsValidTextAndExpectedCount()
     {
-        Assert.Equal(24, CollectibleCatalog.All.Count);
+        Assert.Equal(36, CollectibleCatalog.All.Count);
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
         int kingPieces = 0;
@@ -38,7 +38,7 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
             Assert.True(col.Effects.RestSiteHealMultiplier >= 1m);
         }
 
-        Assert.Equal(4, kingPieces);
+        Assert.Equal(5, kingPieces);
     }
 
     [Fact]
@@ -173,11 +173,109 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
         Assert.True(ContractCatalog.TryGet("last_line_2", out ContractDefinition ll2));
         Assert.Contains(ll2.Effects.PlayerStartPowers, p => p.PowerType.Name == "PlatingPower" && p.Amount == 8);
 
-        // 偏折力場：總次數 3 / 5
-        Assert.True(ContractCatalog.TryGet("deflection_field_1", out ContractDefinition df1));
-        Assert.True(ContractCatalog.TryGet("deflection_field_2", out ContractDefinition df2));
-        Assert.Contains(df1.Effects.EnemyStartPowers, p => p.PowerType == typeof(DeflectionFieldPower) && p.Amount == 3);
-        Assert.Contains(df2.Effects.EnemyStartPowers, p => p.PowerType == typeof(DeflectionFieldPower) && p.Amount == 5);
+        // 偏折力場：基礎 5 / 8 層，多人每多 1 名玩家額外 +2 / +3 層
+        var stDf1 = new ContractRunState { SelectedTagIds = ["deflection_field_1"] };
+        Assert.Equal(5, stDf1.GetEffectiveDeflectionFieldStacks(1));
+        Assert.Equal(7, stDf1.GetEffectiveDeflectionFieldStacks(2));
+        Assert.Equal(11, stDf1.GetEffectiveDeflectionFieldStacks(4));
+
+        var stDf2 = new ContractRunState { SelectedTagIds = ["deflection_field_2"] };
+        Assert.Equal(8, stDf2.GetEffectiveDeflectionFieldStacks(1));
+        Assert.Equal(11, stDf2.GetEffectiveDeflectionFieldStacks(2));
+        Assert.Equal(17, stDf2.GetEffectiveDeflectionFieldStacks(4));
+
+        // 源石環境：沸騰改為開戰給予固定力量（+1 / +2 / +3），不再疊乘算攻擊百分比
+        foreach (var (id, expectedStr) in new[] { ("enemy_enrage_1", 1), ("enemy_enrage_2", 2), ("enemy_enrage_3", 3) })
+        {
+            Assert.True(ContractCatalog.TryGet(id, out ContractDefinition enrage));
+            Assert.Equal(0m, enrage.Effects.EarlyThreeTurnsPlayerAttackBonus);
+            Assert.Contains(enrage.Effects.PlayerStartPowers, p => p.PowerType.Name == "StrengthPower" && p.Amount == expectedStr);
+        }
+
+        // v0.14.0 新增 5 個詞條家族完整驗證
+        Assert.Equal(57, ContractCatalog.Families.Count);
+        Assert.True(ContractCatalog.TryGet("apex_frostnova_3", out ContractDefinition frost));
+        Assert.Equal(10, frost.Effects.FrostNovaSingleTargetBlock);
+        Assert.DoesNotContain(frost.Effects.EnemyStartPowers, p => p.PowerType == typeof(FrostNovaPower));
+
+        // 6 項終極協議強化驗證（自在、曼弗雷德、利刃、血騎士、深溟、霜星）
+        Assert.True(ContractCatalog.TryGet("apex_zizai_3", out ContractDefinition zizai));
+        Assert.Equal(40, zizai.Effects.ApexZizaiSingleTargetBlock);
+        Assert.DoesNotContain(zizai.Effects.EnemyStartPowers, p => p.PowerType == typeof(ZizaiShieldPower));
+
+        Assert.True(ContractCatalog.TryGet("apex_manfred_3", out ContractDefinition manfred));
+        Assert.True(manfred.Effects.ManfredDodgeActive);
+        Assert.DoesNotContain(manfred.Effects.EnemyStartPowers, p => p.PowerType == typeof(MilitaryTrainingPower));
+
+        Assert.True(ContractCatalog.TryGet("apex_shredding_blade_3", out ContractDefinition blade));
+        Assert.Equal(0.20m, blade.Effects.EnemyHpBonus);
+        Assert.Equal(0.20m, blade.Effects.EnemyAttackBonus);
+        Assert.Contains(blade.Effects.EnemyStartPowers, p => p.PowerType.Name == "StrengthPower" && p.Amount == 2);
+        Assert.Contains(blade.Effects.EnemyStartPowers, p => p.PowerType == typeof(ShreddingBladePower) && p.Amount == 10);
+        Assert.DoesNotContain(blade.Effects.EnemyStartPowers, p => p.PowerType == typeof(MultiHitOverloadPower));
+
+        Assert.True(ContractCatalog.TryGet("apex_blood_knight_3", out ContractDefinition bloodKnight));
+        Assert.Equal(3, bloodKnight.Effects.EnemyDeathAllyStrength);
+
+        Assert.True(ContractCatalog.TryGet("apex_deep_sea_3", out ContractDefinition deepSea));
+        Assert.Contains(deepSea.Effects.EnemyStartPowers, p => p.PowerType.Name == "ThornsPower" && p.Amount == 3);
+        Assert.Equal(1, deepSea.Effects.EnemyUnblockedHitGainThorns);
+
+        Assert.True(ContractCatalog.TryGet("battlefield_ghost_2", out ContractDefinition ghost));
+        Assert.Equal(50, ghost.Effects.BattlefieldGhostPercent);
+        Assert.True(ContractCatalog.TryGet("corrosive_gas_3", out ContractDefinition gas));
+        Assert.Equal(0.75m, gas.Effects.PlayerAttackMultiplier);
+        Assert.Equal(0.35m, gas.Effects.PlayerNonAttackDamageBonusFraction);
+        Assert.True(ContractCatalog.TryGet("breach_penalty_2", out ContractDefinition breach));
+        Assert.Equal(7, breach.Effects.BreachPenaltyEnemyBlockPerEnergy);
+        Assert.Equal(1, breach.Effects.BreachPenaltyZeroEnergyBonusDraw);
+        Assert.True(ContractCatalog.TryGet("targeted_erosion_2", out ContractDefinition erosion));
+        Assert.Equal(9, erosion.Effects.TargetedErosionEnemyBlock);
+        Assert.Equal(1, erosion.Effects.TargetedErosionPlayerEnergy);
+    }
+
+    [Fact]
+    public void PlayerTacticalStatsSnapshot_ComputesCombinedMultipliersAndKingCrownScaling()
+    {
+        var cfg = new DifficultyRunConfig
+        {
+            HpBonusBp = 2000,
+            AttackBonusBp = 1500,
+            BlockBonusBp = 1000,
+            AttackMaxMultiplierBp = 18000,
+            AttackMaxSingleHitDamage = 45
+        };
+        var state = new ContractRunState
+        {
+            SelectedTagIds = ["enemy_enrage_2", "corrosive_gas_3", "deflection_field_2"]
+        };
+        ulong p1 = 999UL;
+        state.TryRecordPlayerCollectible(p1, "crown_of_kings");
+        state.TryRecordPlayerCollectible(p1, "king_new_lance");
+        state.TryRecordPlayerCollectible(p1, "king_armor");
+        state.TryRecordPlayerCollectible(p1, "coin_operated_toy");
+        state.TryRecordPlayerCollectible(p1, "the_great_silence");
+        state.TryRecordPlayerCollectible(p1, "radiant_lament");
+
+        // 滿血 (80/80)：國王件不啟動，但沸騰 (+2力) 與投幣玩具 (450G -> +3力/+3敏) 正常啟動
+        PlayerTacticalStatsSnapshot highHp = PlayerTacticalStatsSnapshot.Build(cfg, state, 1, 20, 80, 80, 450, p1, 4);
+        Assert.False(highHp.IsLowHpActive);
+        Assert.Equal(3, highHp.KingPieceCount);
+        Assert.Equal(0, highHp.KingCrownCurrentStrengthDex);
+        Assert.Equal(3, highHp.ToyCurrentStrengthDex);
+        Assert.Equal(5, highHp.TotalStartStrength); // 沸騰 +2 + 投幣玩具 +3
+        Assert.Equal(3, highHp.CombatStartDexterity);
+        Assert.Equal(1.35m * 1.20m, highHp.TotalNonAttackDamageMultiplier); // 腐蝕氣體 +35% × 璀璨悲泣 +20%
+        Assert.Equal(0.15m, highHp.EnemyStartMaxHpReduction); // 《大靜謐》
+        Assert.Equal(17, highHp.DeflectionFieldTotalStacks); // 4 人偏折 II = 8 + 3*3 = 17
+
+        // 壓血 (35/80 ≤50%)：3 件國王套全啟，諸王冠冕翻倍至 +6力/+6敏，總力量 = 2 + 3 + 6 = 11！
+        PlayerTacticalStatsSnapshot lowHp = PlayerTacticalStatsSnapshot.Build(cfg, state, 1, 20, 35, 80, 450, p1, 4);
+        Assert.True(lowHp.IsLowHpActive);
+        Assert.Equal(6, lowHp.KingCrownCurrentStrengthDex);
+        Assert.Equal(11, lowHp.TotalStartStrength);
+        Assert.Equal(9, lowHp.CombatStartDexterity);
+        Assert.Equal(1, lowHp.MaxEnergyDelta); // 王者威儀 +1 能量
     }
 
     [Fact]
@@ -284,8 +382,8 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
         for (int trial = 0; trial < 1000; trial++)
         {
             var owned = new List<string>();
-            // 連續抽取直到抽空全部 24 件
-            for (int step = 0; step < 30; step++)
+            // 連續抽取直到抽空全部 36 件
+            for (int step = 0; step < 45; step++)
             {
                 List<string> offers = CollectibleCatalog.RollOffers(owned, rng, 3);
                 if (owned.Count >= CollectibleCatalog.All.Count)

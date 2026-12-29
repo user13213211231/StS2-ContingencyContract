@@ -16,7 +16,7 @@ namespace ActDifficultyScaler;
 public static class Entry
 {
     public const string ModId = "ActDifficultyScaler";
-    public const string Version = "0.13.2";
+    public const string Version = "0.14.0";
     public const string RunConfigKey = "act_difficulty_config";
     public const string ContractStateKey = "act_contract_state";
     public const string DefaultsKey = "defaults";
@@ -88,6 +88,12 @@ public static class Entry
                 contentRegistry.RegisterPower<RhineEngineerPower>();
                 contentRegistry.RegisterPower<RapidHealingPower>();
                 contentRegistry.RegisterPower<PiercingBoltsPower>();
+                contentRegistry.RegisterPower<BattlefieldGhostPower>();
+                contentRegistry.RegisterPower<FrostNovaPower>();
+                contentRegistry.RegisterPower<ApexZizaiPower>();
+                contentRegistry.RegisterPower<ShreddingBladePower>();
+                contentRegistry.RegisterPower<ChillPower>();
+                contentRegistry.RegisterPower<FrozenPower>();
                 contentRegistry.RegisterCard<StatusCardPool, RuggedTerrainCard>();
                 CollectibleRelicRegistry.RegisterAll(contentRegistry);
             }
@@ -99,6 +105,7 @@ public static class Entry
                 DifficultyCombatModel.ClearTransientCombatState();
                 ContractSelectionOverlay.CloseActive();
                 CollectibleSelectionOverlay.CloseActive();
+                PlayerStatsOverlay.CloseActive();
                 DifficultyHudPanel.ResetRecentChanges();
 
                 if (TryGetRunConfig(evt.RunState, out DifficultyRunConfig config))
@@ -117,6 +124,7 @@ public static class Entry
                 DifficultyCombatModel.ClearTransientCombatState();
                 ContractSelectionOverlay.CloseActive();
                 CollectibleSelectionOverlay.CloseActive();
+                PlayerStatsOverlay.CloseActive();
                 DifficultyHudPanel.ResetRecentChanges();
 
                 if (IsAuthoritativeHost() && TryGetContractState(evt.RunState, out ContractRunState? contracts) && contracts != null)
@@ -136,6 +144,7 @@ public static class Entry
                 ContractSelectionOverlay.CloseActive();
                 CollectibleSelectionOverlay.CloseActive();
                 ContractCodexOverlay.CloseActive();
+                PlayerStatsOverlay.CloseActive();
             }, true);
 
             RitsuLibFramework.SubscribeLifecycle<MapGeneratedEvent>(_ =>

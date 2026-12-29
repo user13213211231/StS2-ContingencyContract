@@ -194,6 +194,79 @@ public sealed class WastelandKettleRelic : CollectibleRelicBase
     protected override Type VanillaIconRelicType => typeof(VenerableTeaSet);
 }
 
+// === 🌟 v0.14.0 新增 12 件經典方舟肉鴿藏品遺物 ===
+public sealed class CrownOfKingsRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "crown_of_kings";
+    protected override Type VanillaIconRelicType => typeof(BigHat);
+}
+
+public sealed class BladeDanceRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "blade_dance";
+    protected override Type VanillaIconRelicType => typeof(BookRepairKnife);
+}
+
+public sealed class TheGreatSilenceRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "the_great_silence";
+    protected override Type VanillaIconRelicType => typeof(BizarreLamp);
+}
+
+public sealed class EmperorsCollectionRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "emperors_collection";
+    protected override Type VanillaIconRelicType => typeof(Astrolabe);
+}
+
+public sealed class WrathOfSiracusansRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "wrath_of_siracusans";
+    protected override Type VanillaIconRelicType => typeof(Bread);
+}
+
+public sealed class PitchBlackShoesRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "pitch_black_shoes";
+    protected override Type VanillaIconRelicType => typeof(BeltBuckle);
+}
+
+public sealed class CoinOperatedToyRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "coin_operated_toy";
+    protected override Type VanillaIconRelicType => typeof(BingBong);
+}
+
+public sealed class WaterOfLifeRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "water_of_life";
+    protected override Type VanillaIconRelicType => typeof(BloodVial);
+}
+
+public sealed class RoyalLiqueurRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "royal_liqueur";
+    protected override Type VanillaIconRelicType => typeof(BoneTea);
+}
+
+public sealed class LuckyCoinRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "lucky_coin";
+    protected override Type VanillaIconRelicType => typeof(BagOfMarbles);
+}
+
+public sealed class OriginiumIrisRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "originium_iris";
+    protected override Type VanillaIconRelicType => typeof(BloodSoakedRose);
+}
+
+public sealed class GaulBankChequeRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "gaul_bank_cheque";
+    protected override Type VanillaIconRelicType => typeof(Bookmark);
+}
+
 /// <summary>
 /// 24 件集成戰略收藏品原生遺物註冊表與安全頒發器。
 /// </summary>
@@ -226,7 +299,19 @@ internal static class CollectibleRelicRegistry
         new("ancient_coin", typeof(AncientCoinRelic), typeof(OldCoin)),
         new("supply_station", typeof(SupplyStationRelic), typeof(Toolbox)),
         new("originium_research", typeof(OriginiumResearchRelic), typeof(DustyTome)),
-        new("wasteland_kettle", typeof(WastelandKettleRelic), typeof(VenerableTeaSet))
+        new("wasteland_kettle", typeof(WastelandKettleRelic), typeof(VenerableTeaSet)),
+        new("crown_of_kings", typeof(CrownOfKingsRelic), typeof(BigHat)),
+        new("blade_dance", typeof(BladeDanceRelic), typeof(BookRepairKnife)),
+        new("the_great_silence", typeof(TheGreatSilenceRelic), typeof(BizarreLamp)),
+        new("emperors_collection", typeof(EmperorsCollectionRelic), typeof(Astrolabe)),
+        new("wrath_of_siracusans", typeof(WrathOfSiracusansRelic), typeof(Bread)),
+        new("pitch_black_shoes", typeof(PitchBlackShoesRelic), typeof(BeltBuckle)),
+        new("coin_operated_toy", typeof(CoinOperatedToyRelic), typeof(BingBong)),
+        new("water_of_life", typeof(WaterOfLifeRelic), typeof(BloodVial)),
+        new("royal_liqueur", typeof(RoyalLiqueurRelic), typeof(BoneTea)),
+        new("lucky_coin", typeof(LuckyCoinRelic), typeof(BagOfMarbles)),
+        new("originium_iris", typeof(OriginiumIrisRelic), typeof(BloodSoakedRose)),
+        new("gaul_bank_cheque", typeof(GaulBankChequeRelic), typeof(Bookmark))
     ];
 
     private static readonly Dictionary<string, EntrySpec> ById =

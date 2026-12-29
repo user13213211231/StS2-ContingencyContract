@@ -44,6 +44,8 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
     private readonly HashSet<ulong> _guardRingUsedThisTurn = new();
     private readonly HashSet<ulong> _enemyBreakEnergyUsedThisTurn = new();
     private readonly HashSet<ulong> _strategicDispatchRewardedThisTurn = new();
+    private readonly HashSet<ulong> _highCostTriggeredThisTurn = new();
+    private readonly HashSet<ulong> _zeroEnergyBonusDrawNextTurn = new();
     private bool _playerTurnActive;
 
     private static readonly MethodInfo? GenericApplyManyMethod =
@@ -78,6 +80,8 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         _instance._guardRingUsedThisTurn.Clear();
         _instance._enemyBreakEnergyUsedThisTurn.Clear();
         _instance._strategicDispatchRewardedThisTurn.Clear();
+        _instance._highCostTriggeredThisTurn.Clear();
+        _instance._zeroEnergyBonusDrawNextTurn.Clear();
         _instance._playerTurnActive = false;
     }
 
@@ -91,6 +95,7 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         _guardRingUsedThisTurn.Clear();
         _enemyBreakEnergyUsedThisTurn.Clear();
         _strategicDispatchRewardedThisTurn.Clear();
+        _highCostTriggeredThisTurn.Clear();
     }
 
     private static Player? ResolveOwningPlayer(Creature? creature)
@@ -327,16 +332,24 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 return GetEffectivePlayerAttackMultiplier(config, contracts, dealer, target, dealer.CombatState ?? CurrentCombatState);
             }
 
-            // 璀璨悲泣：非攻擊傷害（如能力／狀態傷害）額外 +20%
+            // 非攻擊傷害加成：環境：腐蝕氣體（+35%）與 收藏品「璀璨悲泣」（+20%）
+            decimal nonAttackMult = 1m;
+            if (contracts is { PlayerNonAttackDamageBonusFraction: > 0m })
+            {
+                nonAttackMult *= (1m + contracts.PlayerNonAttackDamageBonusFraction);
+            }
+
             Player? ownerPlayer = ResolveOwningPlayer(dealer);
             if (ownerPlayer != null && contracts != null)
             {
                 CollectibleAggregate col = contracts.GetPlayerCollectibles(ownerPlayer.NetId);
                 if (col.AllDamageBonusFraction > 0m)
                 {
-                    return 1m + col.AllDamageBonusFraction;
+                    nonAttackMult *= (1m + col.AllDamageBonusFraction);
                 }
             }
+
+            return nonAttackMult;
         }
 
         return 1m;
@@ -580,8 +593,76 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
             }
         }
 
+        // 源石環境：目的性侵蝕 — 打出能力牌時敵方獲甲與力量，玩家立刻回復能量
+        if (card.Type == CardType.Power &&
+            (contracts.TargetedErosionEnemyBlock > 0 || contracts.TargetedErosionEnemyStrength > 0 || contracts.TargetedErosionPlayerEnergy > 0))
+        {
+            CombatState? cs = CurrentCombatState;
+            if (cs != null)
+            {
+                int pCount = Math.Max(1, cs.PlayerCreatures.Count);
+                var aliveEnemies = cs.HittableEnemies.Where(e => e.IsAlive).ToList();
+                if (aliveEnemies.Count > 0)
+                {
+                    if (contracts.TargetedErosionEnemyBlock > 0)
+                    {
+                        decimal gainBlk = contracts.TargetedErosionEnemyBlock * pCount;
+                        foreach (Creature enemy in aliveEnemies)
+                        {
+                            await CreatureCmd.GainBlock(enemy, gainBlk, ValueProp.Unpowered, null, fast: true);
+                        }
+                    }
+
+                    if (contracts.TargetedErosionEnemyStrength > 0)
+                    {
+                        await PowerCmd.Apply<StrengthPower>(choiceContext, aliveEnemies, contracts.TargetedErosionEnemyStrength, null, null);
+                    }
+                }
+            }
+
+            if (contracts.TargetedErosionPlayerEnergy > 0)
+            {
+                await PlayerCmd.GainEnergy(contracts.TargetedErosionPlayerEnergy, owner);
+            }
+        }
+
         CollectibleAggregate col = contracts.GetPlayerCollectibles(owner.NetId);
         if (col.OwnedCount <= 0) return;
+
+        // 敘拉古人的憤怒：每回合首次實際花費 ≥2 點能量出牌時，回復能量並抽牌
+        if ((col.HighCostFirstCardEnergy > 0 || col.HighCostFirstCardDraw > 0) &&
+            cardPlay != null &&
+            cardPlay.Resources.EnergySpent >= 2 &&
+            _highCostTriggeredThisTurn.Add(owner.NetId))
+        {
+            if (col.HighCostFirstCardEnergy > 0)
+            {
+                await PlayerCmd.GainEnergy(col.HighCostFirstCardEnergy, owner);
+            }
+
+            if (col.HighCostFirstCardDraw > 0)
+            {
+                await CardPileCmd.Draw(choiceContext, col.HighCostFirstCardDraw, owner);
+            }
+        }
+
+        // 皇帝的收藏：每打出 1 張能力牌對全體敵人造成非攻擊直傷並獲得護甲
+        if (card.Type == CardType.Power && (col.PowerPlayAoeDamage > 0 || col.PowerPlayBlock > 0))
+        {
+            if (col.PowerPlayAoeDamage > 0 && CurrentCombatState != null)
+            {
+                var aliveEnemies = CurrentCombatState.HittableEnemies.Where(e => e.IsAlive).ToList();
+                if (aliveEnemies.Count > 0)
+                {
+                    await CreatureCmd.Damage(choiceContext, aliveEnemies, col.PowerPlayAoeDamage, ValueProp.Unpowered, owner.Creature);
+                }
+            }
+
+            if (col.PowerPlayBlock > 0 && owner.Creature.IsAlive)
+            {
+                await CreatureCmd.GainBlock(owner.Creature, col.PowerPlayBlock, ValueProp.Unpowered, null, fast: true);
+            }
+        }
 
         // 綠葉菜罐頭：打出技能牌蓄勢，打出攻擊牌後消耗
         if (col.SkillBoostNextAttackFraction > 0m)
@@ -609,10 +690,16 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 }
             }
 
-            // 鏽刃·突襲：第 1 回合每打出 1 張攻擊牌獲得護甲
+            // 鏽刃-神力：第 1 回合每打出 1 張攻擊牌獲得護甲
             if (col.FirstTurnAttackGrantBlock > 0 && (CurrentCombatState?.RoundNumber ?? 1) == 1)
             {
                 await CreatureCmd.GainBlock(owner.Creature, col.FirstTurnAttackGrantBlock, ValueProp.Unpowered, null, fast: true);
+            }
+
+            // 漆黑的舞鞋：每打出 1 張攻擊牌獲得 2 點護甲
+            if (col.AttackPlayGrantBlock > 0)
+            {
+                await CreatureCmd.GainBlock(owner.Creature, col.AttackPlayGrantBlock, ValueProp.Unpowered, null, fast: true);
             }
         }
     }
@@ -647,6 +734,7 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         _currentHuntedNetId = 0;
         _erosionSnapshots.Clear();
         _attacksPlayedThisCombat.Clear();
+        _zeroEnergyBonusDrawNextTurn.Clear();
         ResetTurnCardCounters();
 
         IRunState? runState = CurrentRunState;
@@ -677,15 +765,51 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 await ApplyPowerByTypeAsync(choiceContext, grant.PowerType, enemies, grant.Amount);
             }
 
-            // 復仇：火與鋼 — 每場戰鬥僅賦予 1 隻核心敵人（血量最高者，同血確定性挑選），避免小怪群全員鎖血過難
+            // 目標：偏折力場 — 依玩家人數動態增加總層數（單人 5/8，每多 1 人 +2/+3）
+            int deflectionStacks = contracts.GetEffectiveDeflectionFieldStacks(playerCount);
+            if (deflectionStacks > 0)
+            {
+                await PowerCmd.Apply<DeflectionFieldPower>(choiceContext, enemies, deflectionStacks, null, null);
+            }
+
+            // 復仇：火與鋼 / 自在：破桎而出 / 霜星：永凍寒潮 — 單一核心敵人賦予（多怪戰盡量分散至不同高血量敵人）
+            var assignedApexCores = new HashSet<Creature>();
+            Creature PickCoreEnemy(int salt)
+            {
+                var pool = enemies.Where(e => !assignedApexCores.Contains(e)).ToList();
+                if (pool.Count == 0) pool = enemies;
+                int maxHp = pool.Max(e => e.MaxHp);
+                var topHp = pool.Where(e => e.MaxHp == maxHp).ToList();
+                var rng = new Random(unchecked((runState.TotalFloor * 7919) ^ (enemies.Count * 131) ^ salt));
+                Creature chosen = topHp[rng.Next(topHp.Count)];
+                assignedApexCores.Add(chosen);
+                return chosen;
+            }
+
             if (contracts.FireAndSteelSingleTargetPercent > 0)
             {
-                int maxHp = enemies.Max(e => e.MaxHp);
-                var topHpEnemies = enemies.Where(e => e.MaxHp == maxHp).ToList();
-                var steelRng = new Random(unchecked((runState.TotalFloor * 7919) ^ (enemies.Count * 131) ^ 0x3F29));
-                Creature steelTarget = topHpEnemies[steelRng.Next(topHpEnemies.Count)];
+                Creature steelTarget = PickCoreEnemy(0x3F29);
                 await PowerCmd.Apply<ArtifactPower>(choiceContext, steelTarget, 1, null, null);
                 await PowerCmd.Apply<FireAndSteelPower>(choiceContext, steelTarget, contracts.FireAndSteelSingleTargetPercent, null, null);
+            }
+
+            if (contracts.ApexZizaiSingleTargetBlock > 0)
+            {
+                Creature zizaiTarget = PickCoreEnemy(0x6B41);
+                await PowerCmd.Apply<ApexZizaiPower>(choiceContext, zizaiTarget, contracts.ApexZizaiSingleTargetBlock, null, null);
+            }
+
+            if (contracts.FrostNovaSingleTargetBlock > 0)
+            {
+                Creature frostTarget = PickCoreEnemy(0x9C13);
+                await PowerCmd.Apply<FrostNovaPower>(choiceContext, frostTarget, contracts.FrostNovaSingleTargetBlock, null, null);
+            }
+
+            // 曼弗雷德：提卡茲新生 — 全體獲得 50% 全傷閃避盾（1~2 人 1 層；3 人以上 2 層）
+            if (contracts.ManfredDodgeActive)
+            {
+                int manfredLayers = playerCount >= 3 ? 2 : 1;
+                await PowerCmd.Apply<MilitaryTrainingPower>(choiceContext, enemies, manfredLayers, null, null);
             }
 
             // 尖滅測試：傳令兵指令 ＆ 技術革新（確定性隨機挑出核心單位）
@@ -722,10 +846,36 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 }
             }
 
-            // 源石環境：侵蝕 — 敵方戰鬥中最大生命同步降低（降幅低於我方）
-            if (contracts.EnemyCombatMaxHpReductionFraction > 0m)
+            // 尖滅測試：戰場幽靈 — 多怪戰指定後排 1 隻敵人獲得隱匿單體減傷，單怪戰改獲力量
+            if (contracts.BattlefieldGhostPercent > 0)
             {
-                decimal enemyKeepRatio = 1m - contracts.EnemyCombatMaxHpReductionFraction;
+                if (enemies.Count >= 2)
+                {
+                    Creature ghostTarget = enemies[^1];
+                    await PowerCmd.Apply<BattlefieldGhostPower>(choiceContext, ghostTarget, contracts.BattlefieldGhostPercent, null, null);
+                }
+                else
+                {
+                    int soloStr = contracts.BattlefieldGhostPercent >= 50 ? 2 : 1;
+                    await PowerCmd.Apply<StrengthPower>(choiceContext, enemies[0], soloStr, null, null);
+                }
+            }
+
+            // 源石環境：侵蝕 ＋ 收藏品《大靜謐》— 敵方戰鬥中最大生命直接降低（合計上限 50%）
+            decimal collectibleEnemyHpCut = 0m;
+            foreach (Creature pc in combatState.PlayerCreatures)
+            {
+                if (pc.Player != null)
+                {
+                    decimal cut = contracts.GetPlayerCollectibles(pc.Player.NetId).CombatStartEnemyMaxHpReductionFraction;
+                    if (cut > collectibleEnemyHpCut) collectibleEnemyHpCut = cut;
+                }
+            }
+
+            decimal totalEnemyHpCut = Math.Min(0.50m, contracts.EnemyCombatMaxHpReductionFraction + collectibleEnemyHpCut);
+            if (totalEnemyHpCut > 0m)
+            {
+                decimal enemyKeepRatio = 1m - totalEnemyHpCut;
                 foreach (Creature enemy in enemies)
                 {
                     int reducedMax = Math.Max(1, (int)DifficultyMath.RoundAwayFromZero(enemy.MaxHp * enemyKeepRatio));
@@ -790,7 +940,7 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                     await ApplyPowerByTypeAsync(choiceContext, grant.PowerType, players, grant.Amount);
                 }
 
-                // 收藏品開戰效果：國王的鎧甲（≤50% 血量開戰 +20 甲）、文明的存續（全場敵人 2 層易傷與虛弱）
+                // 收藏品開戰效果：國王的鎧甲（≤50% 血量開戰 +20 甲）、諸王的冠冕 / 刀舞 / 投幣玩具 / 漆黑舞鞋 / 生命之水 / 文明的存續
                 int maxStartVuln = 0;
                 int maxStartWeak = 0;
                 foreach (Creature p in players)
@@ -801,6 +951,23 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                     if (kingStartBlock > 0)
                     {
                         await CreatureCmd.GainBlock(p, kingStartBlock, ValueProp.Unpowered, null, fast: true);
+                    }
+
+                    int startStr = col.GetEffectiveCombatStartStrength(p.CurrentHp, p.MaxHp, p.Player.Gold);
+                    if (startStr > 0)
+                    {
+                        await PowerCmd.Apply<StrengthPower>(choiceContext, p, startStr, null, null);
+                    }
+
+                    int startDex = col.GetEffectiveCombatStartDexterity(p.CurrentHp, p.MaxHp, p.Player.Gold);
+                    if (startDex > 0)
+                    {
+                        await PowerCmd.Apply<DexterityPower>(choiceContext, p, startDex, null, null);
+                    }
+
+                    if (col.CombatStartArtifact > 0)
+                    {
+                        await PowerCmd.Apply<ArtifactPower>(choiceContext, p, col.CombatStartArtifact, null, null);
                     }
 
                     maxStartVuln = Math.Max(maxStartVuln, col.CombatStartEnemyVulnerable);
@@ -851,6 +1018,7 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         _erosionSnapshots.Clear();
         _checkingTerrainPlayers.Clear();
         _attacksPlayedThisCombat.Clear();
+        _zeroEnergyBonusDrawNextTurn.Clear();
         _playerTurnActive = false;
         ResetTurnCardCounters();
 
@@ -901,6 +1069,9 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
     {
         _playerTurnActive = true;
         if (player == null || !player.Creature.IsAlive) return;
+
+        // 目標：違約金的花光能量抽牌獎勵已於本回合抽牌時套用，在此清除標記
+        _zeroEnergyBonusDrawNextTurn.Remove(player.NetId);
 
         IRunState? runState = player.RunState ?? CurrentRunState;
         CombatState? combatState = CurrentCombatState;
@@ -1229,7 +1400,7 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         }
     }
 
-    // === 隊友陣亡觸發：獵殺標記暴走獎勵 ＋ 陣亡狂潮 ===
+    // === 隊友陣亡觸發（獵殺標記／陣亡狂潮） ＋ 敵方陣亡觸發（血騎士：沸血每死 1 敵友其餘 +3 力量） ===
     public override async Task AfterDeath(
         PlayerChoiceContext choiceContext,
         Creature creature,
@@ -1237,13 +1408,34 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         bool wasRemovalPrevented,
         float deathAnimLength)
     {
+        if (wasRemovalPrevented || creature == null || !creature.IsDead)
+        {
+            return;
+        }
+
+        // 血騎士：沸血 — 每死去一名敵方友軍，場上其餘存活敵人獲得 +3 力量
+        if (creature.Side == CombatSide.Enemy)
+        {
+            ICombatState? enemyCs = creature.CombatState ?? CurrentCombatState;
+            IRunState? enemyRs = enemyCs?.RunState ?? CurrentRunState;
+            if (enemyCs != null && enemyRs != null &&
+                Entry.TryGetContractState(enemyRs, out ContractRunState? enemyContracts) &&
+                enemyContracts is { EnemyDeathAllyStrength: > 0 })
+            {
+                var remainingEnemies = enemyCs.HittableEnemies.Where(e => e.IsAlive && e != creature).ToList();
+                if (remainingEnemies.Count > 0)
+                {
+                    await PowerCmd.Apply<StrengthPower>(choiceContext, remainingEnemies, enemyContracts.EnemyDeathAllyStrength, null, null);
+                }
+            }
+
+            return;
+        }
+
         // 僅對「真正的玩家本體」陣亡觸發，排除亡靈法師骨僕 Osty 等玩家側召喚物 (Pet) 被擊破時誤觸發
-        if (wasRemovalPrevented ||
-            creature == null ||
-            !creature.IsPlayer ||
+        if (!creature.IsPlayer ||
             creature.IsPet ||
-            creature.Player == null ||
-            !creature.IsDead)
+            creature.Player == null)
         {
             return;
         }
@@ -1318,17 +1510,33 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         if (side == CombatSide.Player)
         {
             _playerTurnActive = false;
+            int playerCount = Math.Max(1, CurrentCombatState?.PlayerCreatures.Count ?? runState.Players.Count);
+            var aliveEnemies = CurrentCombatState?.HittableEnemies.Where(e => e.IsAlive).ToList() ?? [];
+
             foreach (Creature p in participants)
             {
                 if (!p.IsPlayer || p.IsPet || p.Player == null || !p.IsAlive) continue;
-                CollectibleAggregate col = contracts.GetPlayerCollectibles(p.Player.NetId);
-                if (col.UnspentEnergyToBlock <= 0) continue;
-
                 int remainingEnergy = p.Player.PlayerCombatState?.Energy ?? 0;
-                if (remainingEnergy > 0)
+
+                CollectibleAggregate col = contracts.GetPlayerCollectibles(p.Player.NetId);
+                if (col.UnspentEnergyToBlock > 0 && remainingEnergy > 0)
                 {
                     decimal gain = remainingEnergy * col.UnspentEnergyToBlock;
                     await CreatureCmd.GainBlock(p, gain, ValueProp.Unpowered, null, fast: true);
+                }
+
+                // 目標：違約金 — 剩餘能量幫敵補甲；花光能量（剩 0）下回合開局多抽 1 牌
+                if (contracts.BreachPenaltyEnemyBlockPerEnergy > 0 && remainingEnergy > 0 && aliveEnemies.Count > 0)
+                {
+                    decimal enemyGain = remainingEnergy * contracts.BreachPenaltyEnemyBlockPerEnergy * playerCount;
+                    foreach (Creature enemy in aliveEnemies)
+                    {
+                        await CreatureCmd.GainBlock(enemy, enemyGain, ValueProp.Unpowered, null, fast: true);
+                    }
+                }
+                else if (contracts.BreachPenaltyZeroEnergyBonusDraw > 0 && remainingEnergy == 0)
+                {
+                    _zeroEnergyBonusDrawNextTurn.Add(p.Player.NetId);
                 }
             }
 
@@ -1393,6 +1601,12 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
             }
         }
 
+        // 深溟：硬殼與利齒 — 敵人造成未被格擋（破甲）傷害時，攻擊者額外獲得 +1 層荊棘
+        if (contracts.EnemyUnblockedHitGainThorns > 0 && dealer.IsAlive)
+        {
+            await PowerCmd.Apply<ThornsPower>(choiceContext, dealer, contracts.EnemyUnblockedHitGainThorns, dealer, null);
+        }
+
         if (contracts.LastLinePenaltyStrength <= 0 && contracts.LastLinePenaltyBlock <= 0)
         {
             return;
@@ -1450,6 +1664,13 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
             if (contracts.PlayerSecondTurnBonusDraw > 0 && roundNum == 2)
             {
                 result += contracts.PlayerSecondTurnBonusDraw;
+            }
+
+            if (contracts.BreachPenaltyZeroEnergyBonusDraw > 0 &&
+                roundNum >= 2 &&
+                _zeroEnergyBonusDrawNextTurn.Contains(player.NetId))
+            {
+                result += contracts.BreachPenaltyZeroEnergyBonusDraw;
             }
 
             CollectibleAggregate col = contracts.GetPlayerCollectibles(player.NetId);
@@ -1594,6 +1815,29 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 }
             }
 
+            // 幸運硬幣：每進入非戰鬥節點（商店／事件／營火／寶箱）且非讀檔已完成房間時額外獲金
+            if (room is not CombatRoom && !room.IsPreFinished &&
+                Entry.TryGetContractState(runState, out ContractRunState? roomContracts) &&
+                roomContracts != null)
+            {
+                ContractRewardExecutor.IsGrantingReward = true;
+                try
+                {
+                    foreach (Player p in runState.Players)
+                    {
+                        int roomGold = roomContracts.GetPlayerCollectibles(p.NetId).NonCombatRoomGold;
+                        if (roomGold > 0)
+                        {
+                            await PlayerCmd.GainGold(roomGold, p);
+                        }
+                    }
+                }
+                finally
+                {
+                    ContractRewardExecutor.IsGrantingReward = false;
+                }
+            }
+
             ContractSelectionOverlay.CheckAndTrigger(runState);
             DifficultyHudPanel.RefreshActive();
         }
@@ -1637,7 +1881,9 @@ internal static class EnemyDamageRoundingPatch
             if (contracts != null)
             {
                 Player? p = dealer.Player ?? dealer.PetOwner;
-                if (p != null && contracts.GetPlayerCollectibles(p.NetId).AllDamageBonusFraction > 0m)
+                bool hasNonAtkBonus = contracts.PlayerNonAttackDamageBonusFraction > 0m ||
+                                      (p != null && contracts.GetPlayerCollectibles(p.NetId).AllDamageBonusFraction > 0m);
+                if (hasNonAtkBonus)
                 {
                     __result = DifficultyMath.RoundAwayFromZero(__result);
                 }
