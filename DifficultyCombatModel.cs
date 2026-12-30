@@ -514,7 +514,7 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
     // === 目標：戰略調度（限制每回合可打出的能力牌 / 技能牌次數） ===
     public override bool ShouldPlay(CardModel card, AutoPlayType autoPlayType)
     {
-        if (card?.Owner == null) return true;
+        if (card == null || !card.IsMutable || card.Owner == null) return true;
         IRunState? runState = card.Owner.RunState ?? CurrentRunState;
         if (runState == null ||
             !Entry.TryGetContractState(runState, out ContractRunState? contracts) ||
@@ -550,7 +550,7 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
     public override Task BeforeCardPlayed(CardPlay cardPlay)
     {
         CardModel? card = cardPlay?.Card;
-        if (card?.Owner == null) return Task.CompletedTask;
+        if (card == null || !card.IsMutable || card.Owner == null) return Task.CompletedTask;
 
         ulong netId = card.Owner.NetId;
 
@@ -576,8 +576,9 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
     public override async Task AfterCardPlayed(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
         CardModel? card = cardPlay?.Card;
-        Player? owner = card?.Owner;
-        if (card == null || owner == null || !owner.Creature.IsAlive) return;
+        if (card == null || !card.IsMutable) return;
+        Player? owner = card.Owner;
+        if (owner == null || !owner.Creature.IsAlive) return;
 
         IRunState? runState = owner.RunState ?? CurrentRunState;
         if (!Entry.TryGetContractState(runState, out ContractRunState? contracts) || contracts == null)

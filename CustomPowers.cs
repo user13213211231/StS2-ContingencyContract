@@ -2742,13 +2742,13 @@ internal static class MechaLockdownCardTracker
 
     public static bool IsLocked(CardModel? card)
     {
-        if (card?.Owner == null) return false;
+        if (LockedByPlayer.Count == 0 || card == null || !card.IsMutable || card.Owner == null) return false;
         return LockedByPlayer.TryGetValue(card.Owner.NetId, out HashSet<CardModel>? set) && set.Contains(card);
     }
 
     public static bool IsPlayerCapReached(CardModel? card)
     {
-        if (card?.Owner == null) return false;
+        if (RemainingByPlayer.Count == 0 || card == null || !card.IsMutable || card.Owner == null) return false;
         return RemainingByPlayer.TryGetValue(card.Owner.NetId, out int rem) && rem <= 0;
     }
 
@@ -2864,7 +2864,7 @@ public sealed class MechaLockdownPower : ModPowerTemplate
 
     public override bool ShouldPlay(CardModel card, AutoPlayType autoPlayType)
     {
-        if (Owner?.Player == null || card?.Owner != Owner.Player)
+        if (Owner?.Player == null || card == null || !card.IsMutable || card.Owner != Owner.Player)
         {
             return true;
         }
@@ -2880,7 +2880,7 @@ public sealed class MechaLockdownPower : ModPowerTemplate
     public override async Task AfterCardPlayed(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
         CardModel? card = cardPlay?.Card;
-        if (Owner?.Player == null || card?.Owner != Owner.Player || !MechaLockdownCardTracker.IsLocked(card))
+        if (Owner?.Player == null || card == null || !card.IsMutable || card.Owner != Owner.Player || !MechaLockdownCardTracker.IsLocked(card))
         {
             return;
         }
@@ -2975,7 +2975,8 @@ internal static class MechaLockdownCardVisualPatch
     {
         if (!GodotObject.IsInstanceValid(cardNode)) return;
 
-        bool locked = MechaLockdownCardTracker.IsLocked(cardNode.Model);
+        CardModel? model = cardNode.Model;
+        bool locked = model is { IsMutable: true } && MechaLockdownCardTracker.IsLocked(model);
         Control? existing = cardNode.GetNodeOrNull<Control>(VfxNodeName);
 
         if (!locked)
@@ -2984,7 +2985,7 @@ internal static class MechaLockdownCardVisualPatch
             return;
         }
 
-        bool capReached = MechaLockdownCardTracker.IsPlayerCapReached(cardNode.Model);
+        bool capReached = MechaLockdownCardTracker.IsPlayerCapReached(model);
         if (existing == null)
         {
             existing = CreateVfxOverlay();
