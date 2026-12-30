@@ -36,6 +36,9 @@ public static class DifficultyPanel
         public LineEdit ContractIntervalEdit { get; set; } = null!;
         public Dictionary<string, Button> SupportButtons { get; } = new(StringComparer.Ordinal);
         public HashSet<string> SelectedSupportIds { get; } = new(StringComparer.Ordinal);
+        public Button AbyssModeButton { get; set; } = null!;
+        public Label AbyssModeHintLabel { get; set; } = null!;
+        public bool AbyssModeEnabled { get; set; }
 
         public Button ApplyButton { get; set; } = null!;
         public Button ResetButton { get; set; } = null!;
@@ -82,6 +85,57 @@ public static class DifficultyPanel
         if (_active != null)
         {
             Refresh(_active);
+        }
+    }
+
+    public static bool TryGetActiveLobbyConfig(out DifficultyRunConfig? config)
+    {
+        config = null;
+        if (_active == null || !GodotObject.IsInstanceValid(_active.Panel) || _active.Parent.Lobby == null)
+        {
+            return false;
+        }
+
+        if (Entry.RunConfig.Lobby.TryGet(_active.Parent.Lobby, out DifficultyRunConfig? stored) && stored != null)
+        {
+            config = stored;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static void EnforceLobbyAscension10IfAbyss(PanelState state, bool abyssEnabled)
+    {
+        if (!abyssEnabled || state.Parent.Lobby == null)
+        {
+            return;
+        }
+
+        try
+        {
+            StartRunLobby lobby = state.Parent.Lobby;
+            if (lobby.MaxAscension < AbyssProtocolEngine.LockedAscensionLevel)
+            {
+                HarmonyLib.AccessTools.Property(typeof(StartRunLobby), "MaxAscension")
+                    ?.SetValue(lobby, AbyssProtocolEngine.LockedAscensionLevel);
+            }
+
+            if (state.IsHost && lobby.Ascension != AbyssProtocolEngine.LockedAscensionLevel)
+            {
+                lobby.SyncAscensionChange(AbyssProtocolEngine.LockedAscensionLevel);
+            }
+
+            NAscensionPanel? ascPanel = HarmonyLib.Traverse.Create(state.Parent).Field<NAscensionPanel>("_ascensionPanel").Value;
+            if (ascPanel != null && GodotObject.IsInstanceValid(ascPanel))
+            {
+                ascPanel.SetMaxAscension(Math.Max(AbyssProtocolEngine.LockedAscensionLevel, lobby.MaxAscension));
+                ascPanel.SetAscensionLevel(AbyssProtocolEngine.LockedAscensionLevel);
+            }
+        }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] Could not enforce A10 in lobby UI: {ex.Message}");
         }
     }
 
@@ -159,6 +213,59 @@ public static class DifficultyPanel
         state.Body = body;
 
         body.AddChild(TacticalTheme.CreateDivider(TacticalTheme.GoldDim));
+
+        // 絕境協議（A10+ 終極試煉模式開關）
+        var abyssBlock = new PanelContainer
+        {
+            CustomMinimumSize = new Vector2(InnerWidth, 0f)
+        };
+        abyssBlock.AddThemeStyleboxOverride("panel", TacticalTheme.CreateDataBlockStyle(TacticalTheme.CrimsonBright));
+        body.AddChild(abyssBlock);
+
+        var abyssVBox = new VBoxContainer
+        {
+            CustomMinimumSize = new Vector2(InnerWidth - 24f, 0f)
+        };
+        abyssVBox.AddThemeConstantOverride("separation", 4);
+        abyssBlock.AddChild(abyssVBox);
+
+        var abyssBtn = new Button
+        {
+            Text = "🔥 絕境協議（A10+ 終極試煉）：關閉",
+            CustomMinimumSize = new Vector2(InnerWidth - 24f, 32f),
+            TooltipText = "啟用絕境協議：\n• 固定鎖定進階 10（A10）並禁用藍色支援合約\n• 取消所有一般詞條的雙面刃正收益（保留終極協議補償與藏品）\n• 第 3 幕雙重 Boss 後透過帥氣轉盤強制追加 1 個未簽終極協議（可破上限）與第 3 隻隨機 Boss\n• 最終 Boss 戰前全隊回 50% 血 ＋ 額外 1 次藏品三選一；通關總分 ×1.25！"
+        };
+        TacticalTheme.ApplyButtonStyle(abyssBtn, TacticalButtonKind.Ghost, 13);
+        abyssBtn.Pressed += () =>
+        {
+            if (!state.IsHost) return;
+            state.AbyssModeEnabled = !state.AbyssModeEnabled;
+            if (state.AbyssModeEnabled)
+            {
+                state.SelectedSupportIds.Clear();
+                if (state.ContractIntervalEdit.Text.Trim() == "0")
+                {
+                    state.ContractIntervalEdit.Text = DifficultyRunConfig.DefaultContractIntervalFloors.ToString(CultureInfo.InvariantCulture);
+                }
+            }
+
+            UpdateAbyssButtonVisuals(state);
+            UpdateSupportButtonVisuals(state);
+            Apply(state);
+        };
+        abyssVBox.AddChild(abyssBtn);
+        state.AbyssModeButton = abyssBtn;
+
+        var abyssHint = new Label
+        {
+            Text = "鎖定 A10｜無詞條正收益｜禁支援｜第 3 幕轉盤追加終極協議＋第 3 隻 Boss",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(InnerWidth - 24f, 0f)
+        };
+        abyssHint.AddThemeFontSizeOverride("font_size", 11);
+        abyssHint.AddThemeColorOverride("font_color", TacticalTheme.TextMuted);
+        abyssVBox.AddChild(abyssHint);
+        state.AbyssModeHintLabel = abyssHint;
 
         var hintLabel = new Label
         {
@@ -314,6 +421,8 @@ public static class DifficultyPanel
             state.AttackSingleHitCapEdit.Text = "0";
             state.ContractIntervalEdit.Text = DifficultyRunConfig.DefaultContractIntervalFloors.ToString(CultureInfo.InvariantCulture);
             state.SelectedSupportIds.Clear();
+            state.AbyssModeEnabled = false;
+            UpdateAbyssButtonVisuals(state);
             UpdateSupportButtonVisuals(state);
             Apply(state);
         };
@@ -569,16 +678,26 @@ public static class DifficultyPanel
             state.SelectedSupportIds.Add(supId);
         }
 
+        state.AbyssModeEnabled = config.AbyssModeEnabled;
+        UpdateAbyssButtonVisuals(state);
+        state.AbyssModeButton.Disabled = !isHost;
+
         UpdateSupportButtonVisuals(state);
         foreach (Button supBtn in state.SupportButtons.Values)
         {
-            supBtn.Disabled = !isHost;
+            supBtn.Disabled = !isHost || config.AbyssModeEnabled;
         }
+
+        EnforceLobbyAscension10IfAbyss(state, config.AbyssModeEnabled);
 
         RenderPreview(state, config);
         state.StatusLabel.Text = isHost
-            ? "SYNC // 已同步至大廳（開局自動鎖定，自動記憶預設）"
-            : "SYNC // 由房主設定並同步（隊友唯讀）";
+            ? (config.AbyssModeEnabled
+                ? "ABYSS // 絕境協議已啟用（已鎖定 A10，開局自動鎖定）"
+                : "SYNC // 已同步至大廳（開局自動鎖定，自動記憶預設）")
+            : (config.AbyssModeEnabled
+                ? "ABYSS // 房主已啟用絕境協議 A10+（隊友唯讀）"
+                : "SYNC // 由房主設定並同步（隊友唯讀）");
         Callable.From(() => RefitPanelSize(state)).CallDeferred();
     }
 
@@ -606,8 +725,17 @@ public static class DifficultyPanel
         state.AttackSingleHitCapEdit.Text = config.AttackMaxSingleHitDamage.ToString(CultureInfo.InvariantCulture);
         state.ContractIntervalEdit.Text = config.ContractIntervalFloors.ToString(CultureInfo.InvariantCulture);
 
+        foreach (Button supBtn in state.SupportButtons.Values)
+        {
+            supBtn.Disabled = !state.IsHost || config.AbyssModeEnabled;
+        }
+
+        EnforceLobbyAscension10IfAbyss(state, config.AbyssModeEnabled);
+
         RenderPreview(state, config);
-        state.StatusLabel.Text = "SYNC // 已套用並同步至大廳（開局鎖定）";
+        state.StatusLabel.Text = config.AbyssModeEnabled
+            ? "ABYSS // 絕境協議 A10+ 已套用並同步至大廳！"
+            : "SYNC // 已套用並同步至大廳（開局鎖定）";
         Callable.From(() => RefitPanelSize(state)).CallDeferred();
     }
 
@@ -675,12 +803,30 @@ public static class DifficultyPanel
         config.AttackMaxMultiplierBp = atkCapBp;
         config.AttackMaxSingleHitDamage = hitCap;
         config.ContractIntervalFloors = intervalFloors;
-        config.EnabledSupportIds = SupportContractCatalog.All
-            .Where(s => state.SelectedSupportIds.Contains(s.Id))
-            .Select(s => s.Id)
-            .ToList();
+        config.AbyssModeEnabled = state.AbyssModeEnabled;
+        config.EnabledSupportIds = state.AbyssModeEnabled
+            ? []
+            : SupportContractCatalog.All
+                .Where(s => state.SelectedSupportIds.Contains(s.Id))
+                .Select(s => s.Id)
+                .ToList();
         config.Normalize();
         return true;
+    }
+
+    private static void UpdateAbyssButtonVisuals(PanelState state)
+    {
+        bool on = state.AbyssModeEnabled;
+        state.AbyssModeButton.Text = on
+            ? "🔥 絕境協議（A10+ 終極試煉）：已啟用 ✓"
+            : "🔥 絕境協議（A10+ 終極試煉）：關閉";
+        TacticalTheme.ApplyButtonStyle(
+            state.AbyssModeButton,
+            on ? TacticalButtonKind.CrimsonPrimary : TacticalButtonKind.Ghost,
+            13);
+        state.AbyssModeHintLabel.AddThemeColorOverride(
+            "font_color",
+            on ? TacticalTheme.GoldBright : TacticalTheme.TextMuted);
     }
 
     private static void UpdateSupportButtonVisuals(PanelState state)
@@ -725,7 +871,11 @@ public static class DifficultyPanel
             ? $"危機合約 ： 每 {config.ContractIntervalFloors} 層觸發 3 選 1"
             : "危機合約 ： 已關閉");
 
-        if (config.HasAnySupportContract)
+        if (config.AbyssModeEnabled)
+        {
+            sb.Append("\n🔥 絕境協議 A10+：無詞條正收益・禁支援・關底 3 連 Boss・總分 ×1.25");
+        }
+        else if (config.HasAnySupportContract)
         {
             string supNames = string.Join("・", config.EnabledSupportIds
                 .Select(id => SupportContractCatalog.TryGet(id, out SupportContractDefinition def) ? def.ShortLabel : id));

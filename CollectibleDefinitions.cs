@@ -1,6 +1,8 @@
+using MegaCrit.Sts2.Core.CardSelection;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Runs;
 
 namespace ActDifficultyScaler;
@@ -61,6 +63,10 @@ public sealed record CollectibleEffectSpec
 
     /// <summary>常駐卡牌格擋加成比例（支柱·援護）。</summary>
     public decimal BlockBonusFraction { get; init; }
+
+    /// <summary>騎士戒律·新編：每持有 100 金幣提供的格擋加成比例（最高 60%）。</summary>
+    public decimal BlockBonusPer100Gold { get; init; }
+    public decimal BlockBonusPer100GoldCap { get; init; }
 
     /// <summary>每場戰鬥開始時獲得的初始護甲（國王的鎧甲）。</summary>
     public int CombatStartBlock { get; init; }
@@ -157,6 +163,13 @@ public sealed record CollectibleEffectSpec
 
     /// <summary>幸運硬幣：每次進入非戰鬥節點（商店／事件／營火／寶箱）額外獲得的金幣。</summary>
     public int NonCombatRoomGold { get; init; }
+
+    /// <summary>生還者合約：採算整局戰鬥勝場（普通 +1% / 菁英 +3% / Boss +5%），上限 35%；達上限時每回合額外 +1 能量。</summary>
+    public bool HasSurvivorContractScaling { get; init; }
+    public decimal SurvivorContractDamageCap { get; init; }
+
+    /// <summary>「刀舞」：開戰賦予【刀舞】狀態（每打 1 張攻擊牌 +1 臨時力量，每連續打 3 張攻擊牌 +1 永久力量）。</summary>
+    public bool HasBladeDancePower { get; init; }
 }
 
 public sealed record CollectibleDefinition(
@@ -194,6 +207,8 @@ public sealed class CollectibleAggregate
     public decimal BonusPerSignedContractFraction { get; init; }
 
     public decimal BlockBonusFraction { get; init; }
+    public decimal BlockBonusPer100Gold { get; init; }
+    public decimal BlockBonusPer100GoldCap { get; init; }
     public int CombatStartBlock { get; init; }
     public int TurnStartBlock { get; init; }
     public int FirstBlockPerTurnBonus { get; init; }
@@ -233,6 +248,9 @@ public sealed class CollectibleAggregate
     public int UnconditionalTurnStartBlock { get; init; }
     public int UnconditionalFirstTurnDrawBonus { get; init; }
     public int NonCombatRoomGold { get; init; }
+    public bool HasSurvivorContractScaling { get; init; }
+    public decimal SurvivorContractDamageCap { get; init; }
+    public bool HasBladeDancePower { get; init; }
 
     public bool HasKingThreePieceBonus => KingPieceCount >= 3;
 
@@ -240,15 +258,44 @@ public sealed class CollectibleAggregate
     public static bool IsLowHpActive(int currentHp, int maxHp) =>
         maxHp > 0 && currentHp > 0 && currentHp * 2 <= maxHp;
 
-    /// <summary>壓血狀態下國王的延伸 +1 與王者威儀套裝（≥2 件）+1 能量；高血量時不啟動。</summary>
-    public int GetEffectiveMaxEnergyBonus(int currentHp, int maxHp)
+    /// <summary>生還者合約整局戰勝累攻（普 +1% / 菁 +3% / 王 +5%，上限 35%）。</summary>
+    public decimal CalculateSurvivorAttackBonus(int normalWins, int eliteWins, int bossWins)
     {
-        if (!IsLowHpActive(currentHp, maxHp))
+        if (!HasSurvivorContractScaling) return 0m;
+        decimal raw = (Math.Max(0, normalWins) * 0.01m)
+                    + (Math.Max(0, eliteWins) * 0.03m)
+                    + (Math.Max(0, bossWins) * 0.05m);
+        decimal cap = SurvivorContractDamageCap > 0m ? SurvivorContractDamageCap : 0.35m;
+        return Math.Min(cap, raw);
+    }
+
+    public bool IsSurvivorContractCapped(int normalWins, int eliteWins, int bossWins)
+    {
+        if (!HasSurvivorContractScaling) return false;
+        decimal cap = SurvivorContractDamageCap > 0m ? SurvivorContractDamageCap : 0.35m;
+        return CalculateSurvivorAttackBonus(normalWins, eliteWins, bossWins) >= cap;
+    }
+
+    /// <summary>壓血狀態下國王的延伸 +1 與王者威儀（≥2 件）+1 能量；生還者合約達 35% 上限時常駐額外 +1 能量。</summary>
+    public int GetEffectiveMaxEnergyBonus(
+        int currentHp,
+        int maxHp,
+        int normalWins = 0,
+        int eliteWins = 0,
+        int bossWins = 0)
+    {
+        int bonus = 0;
+        if (IsLowHpActive(currentHp, maxHp))
         {
-            return 0;
+            bonus += MaxEnergyBonus + (HasKingSetBonus ? 1 : 0);
         }
 
-        return MaxEnergyBonus + (HasKingSetBonus ? 1 : 0);
+        if (IsSurvivorContractCapped(normalWins, eliteWins, bossWins))
+        {
+            bonus += 1;
+        }
+
+        return bonus;
     }
 
     public int GetEffectiveCombatStartBlock(int currentHp, int maxHp) =>
@@ -308,7 +355,10 @@ public sealed class CollectibleAggregate
         int signedContractCount,
         bool targetHasBlock,
         bool skillBoostReady,
-        int oldFanStacks)
+        int oldFanStacks,
+        int normalWins = 0,
+        int eliteWins = 0,
+        int bossWins = 0)
     {
         decimal bonus = AttackBonusFraction;
         bool lowHp = IsLowHpActive(currentHp, maxHp);
@@ -329,6 +379,7 @@ public sealed class CollectibleAggregate
         }
 
         bonus += CalculateGoldAttackBonus(currentGold);
+        bonus += CalculateSurvivorAttackBonus(normalWins, eliteWins, bossWins);
 
         if (signedContractCount > 0 && BonusPerSignedContractFraction > 0m)
         {
@@ -353,9 +404,21 @@ public sealed class CollectibleAggregate
         return Math.Max(1m, 1m + bonus);
     }
 
-    public decimal CalculateBlockMultiplier(int signedContractCount)
+    public decimal CalculateGoldBlockBonus(int currentGold)
     {
-        decimal bonus = BlockBonusFraction;
+        if (BlockBonusPer100Gold <= 0m || currentGold < 100)
+        {
+            return 0m;
+        }
+
+        int stacks = currentGold / 100;
+        decimal raw = stacks * BlockBonusPer100Gold;
+        return BlockBonusPer100GoldCap > 0m ? Math.Min(raw, BlockBonusPer100GoldCap) : raw;
+    }
+
+    public decimal CalculateBlockMultiplier(int signedContractCount, int currentGold = 0)
+    {
+        decimal bonus = BlockBonusFraction + CalculateGoldBlockBonus(currentGold);
         if (signedContractCount > 0 && BonusPerSignedContractFraction > 0m)
         {
             bonus += Math.Min(0.45m, signedContractCount * BonusPerSignedContractFraction);
@@ -366,12 +429,12 @@ public sealed class CollectibleAggregate
 }
 
 /// <summary>
-/// 24 件致敬《明日方舟》集成戰略（肉鴿）的經典收藏品目錄。
-/// 每累計 3 點危機等級觸發一次「集成戰略補給：收藏品三選一」。
+/// 36 件致敬《明日方舟》集成戰略（肉鴿）的經典收藏品目錄。
+/// 每累計 4 點危機等級觸發一次「集成戰略補給：收藏品三選一」。
 /// </summary>
 public static class CollectibleCatalog
 {
-    public const int RiskPerCollectible = 3;
+    public const int RiskPerCollectible = 4;
     public const int KingSetThreshold = 2;
 
     public static readonly IReadOnlyList<CollectibleDefinition> All =
@@ -455,11 +518,10 @@ public static class CollectibleCatalog
             "survivor_contract",
             "生還者合約",
             CollectibleRarity.Legendary,
-            CollectibleCategory.Economy,
-            "「只要還活著走出這間戰場，就一定有下一份籌碼。」",
-            "立刻獲得最大生命 +15；之後每場戰鬥勝利回復 8 HP 並額外獲得 20 金幣。",
-            new() { VictoryHeal = 8, VictoryGold = 20 },
-            new ContractSignupReward { MaxHpBonus = 15 }),
+            CollectibleCategory.Offense,
+            "「一本包含海量條目的合約書。書中記錄的每一項條款都是拋棄感性與運氣的經驗結晶，逐一履行，便能成為倖存的最後一人。」",
+            "採算整局戰果（含先前已勝場）：每通過 1 場普通戰鬥攻擊傷害 +1%、菁英 +3%、Boss +5%（最高 +35%）；達成 35% 上限時，每回合基礎能量上限額外 +1！",
+            new() { HasSurvivorContractScaling = true, SurvivorContractDamageCap = 0.35m }),
 
         // === ⚔️ 經典輸出與手感藏品（6 件） ===
         new(
@@ -526,8 +588,8 @@ public static class CollectibleCatalog
             CollectibleRarity.Rare,
             CollectibleCategory.Defense,
             "「莊嚴宣誓那是過去的事兒了，現代騎士精神需要更加靈活的展現方式。在聯絡裝置上輸入你的編號，你便是名光榮的騎士。」",
-            "每回合結束時，每剩餘 1 點未使用能量自動轉化為 7 點護甲。",
-            new() { UnspentEnergyToBlock = 7 }),
+            "每持有 100 金幣，你的所有格擋效果 +10%（最高疊加至 +60%）。",
+            new() { BlockBonusPer100Gold = 0.10m, BlockBonusPer100GoldCap = 0.60m }),
         new(
             "white_flower",
             "「白英花」",
@@ -542,8 +604,8 @@ public static class CollectibleCatalog
             CollectibleRarity.Common,
             CollectibleCategory.Defense,
             "「比起從死亡手裡多搶回一條命的偉業，事後昏睡個三天算什麼？」",
-            "你的所有治療效果 +35%，且每場戰鬥勝利額外回復 5 HP。",
-            new() { HealMultiplier = 1.35m, VictoryHeal = 5 }),
+            "你的所有治療效果 +25%，且每場戰鬥勝利額外回復 2 HP。",
+            new() { HealMultiplier = 1.25m, VictoryHeal = 2 }),
         new(
             "pure_white_shoes",
             "潔白的舞鞋",
@@ -597,8 +659,8 @@ public static class CollectibleCatalog
             CollectibleRarity.Legendary,
             CollectibleCategory.Offense,
             "「舞台上的刀光轉瞬即逝，只有最敏捷的舞者能接住它的節拍。」",
-            "每場戰鬥開始常駐獲得 +3 力量，且第 1 回合額外獲得 +1 點能量。",
-            new() { CombatStartStrength = 3, FirstTurnEnergyBonus = 1 }),
+            "每場戰鬥開始獲得【刀舞】（每回合每打出 1 張攻擊牌獲得 +1 臨時力量，每連續打出 3 張攻擊牌獲得 +1 永久力量），且第 1 回合額外獲得 +1 點能量。",
+            new() { HasBladeDancePower = true, FirstTurnEnergyBonus = 1 }),
         new(
             "the_great_silence",
             "《大靜謐》",
@@ -670,9 +732,9 @@ public static class CollectibleCatalog
             CollectibleRarity.Common,
             CollectibleCategory.Economy,
             "「在災變廢墟中綻放的金色源石花束，既是警示也是希望的象徵。」",
-            "立刻獲得最大生命 +10 並隨機升級 1 張牌；之後每場戰鬥勝利額外回復 3 HP。",
-            new() { VictoryHeal = 3 },
-            new ContractSignupReward { MaxHpBonus = 10, RandomUpgrades = 1 }),
+            "立刻獲得最大生命 +10，並自選升級 1 張牌。",
+            new(),
+            new ContractSignupReward { MaxHpBonus = 10, ChooseUpgrades = 1 }),
         new(
             "gaul_bank_cheque",
             "高盧銀行支票",
@@ -701,7 +763,7 @@ public static class CollectibleCatalog
         int kingCount = 0;
         decimal atk = 0m, firstTurnAtk = 0m, lowHpAtk = 0m, goldAtk = 0m, goldAtkCap = 0m;
         decimal allDmg = 0m, skillBoost = 0m, vsBlock = 0m, oldFan = 0m, perContract = 0m;
-        decimal blk = 0m, shopMult = 1m, goldMult = 1m, healMult = 1m, restMult = 1m;
+        decimal blk = 0m, goldBlk = 0m, goldBlkCap = 0m, shopMult = 1m, goldMult = 1m, healMult = 1m, restMult = 1m;
         int strPer3 = 0, startBlk = 0, turnBlk = 0, firstBlk = 0, firstAtkBlk = 0;
         int unspentToBlk = 0, ringBlk = 0, ringWeak = 0, startVuln = 0, startWeak = 0;
         int maxEnergy = 0, firstEnergy = 0, firstDraw = 0, earlyDraw = 0, shuffleBlk = 0;
@@ -710,6 +772,9 @@ public static class CollectibleCatalog
         decimal enemyMaxHpCut = 0m;
         int pwrAoe = 0, pwrBlk = 0, hiEnergy = 0, hiDraw = 0, atkBlk = 0;
         int goldStrDex = 0, goldStrDexCap = 0, uncondTurnBlk = 0, uncondFirstDraw = 0, nonCombatGold = 0;
+        bool hasSurvivor = false;
+        decimal survivorCap = 0m;
+        bool hasBladeDance = false;
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (string id in ownedIds)
@@ -736,6 +801,8 @@ public static class CollectibleCatalog
             perContract += e.BonusPerSignedContractFraction;
 
             blk += e.BlockBonusFraction;
+            goldBlk += e.BlockBonusPer100Gold;
+            goldBlkCap += e.BlockBonusPer100GoldCap;
             startBlk += e.CombatStartBlock;
             turnBlk += e.TurnStartBlock;
             firstBlk += e.FirstBlockPerTurnBonus;
@@ -775,6 +842,15 @@ public static class CollectibleCatalog
             uncondTurnBlk += e.UnconditionalTurnStartBlock;
             uncondFirstDraw += e.UnconditionalFirstTurnDrawBonus;
             nonCombatGold += e.NonCombatRoomGold;
+            if (e.HasSurvivorContractScaling)
+            {
+                hasSurvivor = true;
+                survivorCap = Math.Max(survivorCap, e.SurvivorContractDamageCap);
+            }
+            if (e.HasBladeDancePower)
+            {
+                hasBladeDance = true;
+            }
         }
 
         return new CollectibleAggregate
@@ -793,6 +869,8 @@ public static class CollectibleCatalog
             OldFanDiversityBonusPerStack = oldFan,
             BonusPerSignedContractFraction = perContract,
             BlockBonusFraction = blk,
+            BlockBonusPer100Gold = goldBlk,
+            BlockBonusPer100GoldCap = goldBlkCap,
             CombatStartBlock = startBlk,
             TurnStartBlock = turnBlk,
             FirstBlockPerTurnBonus = firstBlk,
@@ -827,7 +905,10 @@ public static class CollectibleCatalog
             StrengthDexPer150GoldCap = goldStrDexCap,
             UnconditionalTurnStartBlock = uncondTurnBlk,
             UnconditionalFirstTurnDrawBonus = uncondFirstDraw,
-            NonCombatRoomGold = nonCombatGold
+            NonCombatRoomGold = nonCombatGold,
+            HasSurvivorContractScaling = hasSurvivor,
+            SurvivorContractDamageCap = survivorCap,
+            HasBladeDancePower = hasBladeDance
         };
     }
 
@@ -917,22 +998,34 @@ public static class CollectibleCatalog
 /// </summary>
 internal static class CollectibleRewardExecutor
 {
-    public static void GrantImmediateForPlayerFireAndForget(RunState runState, ulong playerNetId, CollectibleDefinition def, int pickIndex)
+    public static void GrantImmediateForPlayerFireAndForget(
+        RunState runState,
+        ulong playerNetId,
+        CollectibleDefinition def,
+        int pickIndex,
+        Action? onCompleted = null)
     {
         if (def.ImmediateReward is not { HasAnyReward: true })
         {
+            onCompleted?.Invoke();
             return;
         }
 
-        _ = GrantImmediateForPlayerAsync(runState, playerNetId, def, pickIndex);
+        _ = GrantImmediateForPlayerAsync(runState, playerNetId, def, pickIndex, onCompleted);
     }
 
-    private static async Task GrantImmediateForPlayerAsync(RunState runState, ulong playerNetId, CollectibleDefinition def, int pickIndex)
+    private static async Task GrantImmediateForPlayerAsync(
+        RunState runState,
+        ulong playerNetId,
+        CollectibleDefinition def,
+        int pickIndex,
+        Action? onCompleted)
     {
         ContractSignupReward reward = def.ImmediateReward!;
         Player? player = runState.Players.FirstOrDefault(p => p.NetId == playerNetId);
         if (player == null)
         {
+            onCompleted?.Invoke();
             return;
         }
 
@@ -975,6 +1068,41 @@ internal static class CollectibleRewardExecutor
                 }
             }
 
+            if (reward.ChooseUpgrades > 0)
+            {
+                ulong localNetId = CollectibleSelectionOverlay.ResolveLocalPlayerNetId(runState);
+                if (playerNetId == localNetId)
+                {
+                    int upgradableCount = player.Deck.Cards.Count(c => c.IsUpgradable);
+                    if (upgradableCount > 0)
+                    {
+                        int pickLimit = Math.Min(reward.ChooseUpgrades, upgradableCount);
+                        var prefs = new CardSelectorPrefs(CardSelectorPrefs.UpgradeSelectionPrompt, pickLimit);
+                        IEnumerable<CardModel> picked = await CardSelectCmd.FromDeckForUpgrade(player, prefs);
+                        var chosenCards = picked.ToList();
+                        if (chosenCards.Count > 0)
+                        {
+                            CardCmd.Upgrade(chosenCards, CardPreviewStyle.HorizontalLayout);
+                            IReadOnlyList<CardModel> deckCards = player.Deck.Cards;
+                            foreach (CardModel card in chosenCards)
+                            {
+                                int deckIdx = -1;
+                                for (int i = 0; i < deckCards.Count; i++)
+                                {
+                                    if (ReferenceEquals(deckCards[i], card))
+                                    {
+                                        deckIdx = i;
+                                        break;
+                                    }
+                                }
+
+                                ContractMultiplayerSync.SyncChosenCardUpgrade(runState, player.NetId, deckIdx, card.Id.ToString());
+                            }
+                        }
+                    }
+                }
+            }
+
             Entry.Logger.Info($"[{Entry.ModId}] Granted collectible reward '{def.Id}' to player {playerNetId}: {reward.FormatSummary()}");
         }
         catch (Exception ex)
@@ -984,6 +1112,7 @@ internal static class CollectibleRewardExecutor
         finally
         {
             ContractRewardExecutor.IsGrantingReward = false;
+            onCompleted?.Invoke();
         }
     }
 }

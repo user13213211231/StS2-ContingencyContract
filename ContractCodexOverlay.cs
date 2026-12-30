@@ -346,6 +346,19 @@ public static class ContractCodexOverlay
         catLbl.AddThemeColorOverride("font_color", catColor);
         topRow.AddChild(catLbl);
 
+        var originLbl = new Label
+        {
+            Text = family.OriginLabel
+        };
+        originLbl.AddThemeFontSizeOverride("font_size", 12);
+        originLbl.AddThemeColorOverride("font_color", family.OriginKind switch
+        {
+            ContractOriginKind.OfficialArknights => TacticalTheme.SupportBlueBright,
+            ContractOriginKind.ArknightsInspired => TacticalTheme.Gold,
+            _ => TacticalTheme.BenefitEmerald
+        });
+        topRow.AddChild(originLbl);
+
         if (family.IsApex)
         {
             var apexLbl = new Label

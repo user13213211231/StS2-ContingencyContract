@@ -509,8 +509,9 @@ public static class DifficultyHudPanel
         int pendingColPicks = contracts.GetPendingCollectiblePicks(localNetId);
         string colKey = $"{string.Join(",", localColIds)}#{pendingColPicks}";
 
+        bool isAbyss = config.AbyssModeEnabled || contracts.AbyssModeActive;
         string signature =
-            $"{actIndex}|{totalFloor}|{config.HpBonusBp}|{config.AttackBonusBp}|{config.BlockBonusBp}|" +
+            $"{actIndex}|{totalFloor}|{isAbyss}|{config.HpBonusBp}|{config.AttackBonusBp}|{config.BlockBonusBp}|" +
             $"{config.AttackMaxMultiplierBp}|{config.AttackMaxSingleHitDamage}|{config.ContractIntervalFloors}|" +
             $"{tagKey}|{supKey}|{colKey}|{contracts.LastProcessedMilestone}|{waiting}|{hpRecent}|{atkRecent}|{blkRecent}";
 
@@ -522,7 +523,10 @@ public static class DifficultyHudPanel
         state.LastRenderedSignature = signature;
 
         int actNumber = actIndex + 1;
-        state.TitleLabel.Text = $"ACT {actNumber}  //  {totalFloor}F";
+        state.TitleLabel.Text = isAbyss
+            ? $"🔥 絕境 A10+ // ACT {actNumber}·{totalFloor}F"
+            : $"ACT {actNumber}  //  {totalFloor}F";
+        state.TitleLabel.AddThemeColorOverride("font_color", isAbyss ? TacticalTheme.CrimsonBright : TacticalTheme.GoldBright);
 
         decimal extraHp = contracts.ExtraEnemyHpBonusFraction;
         decimal extraAtk = contracts.ExtraEnemyAttackBonusFraction;

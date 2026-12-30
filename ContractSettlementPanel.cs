@@ -163,7 +163,9 @@ public static class ContractSettlementPanel
         {
             Text = score.IsSupportMode
                 ? $"RISK Lv.{score.TotalRiskLevel}  ｜  已啟用支援合約（本局不計分）"
-                : $"RISK Lv.{score.TotalRiskLevel}  ｜  {(isVictory ? "作戰成功 ×1.5" : "作戰終止 ×1.0")}"
+                : score.AbyssBonusMultiplier > 1m
+                    ? $"🔥 絕境協議 A10+  ｜  RISK Lv.{score.TotalRiskLevel}  ｜  {(isVictory ? "絕境通關 ×1.5" : "作戰終止 ×1.0")}"
+                    : $"RISK Lv.{score.TotalRiskLevel}  ｜  {(isVictory ? "作戰成功 ×1.5" : "作戰終止 ×1.0")}"
         };
         riskSummaryLabel.AddThemeFontSizeOverride("font_size", 13);
         riskSummaryLabel.AddThemeColorOverride("font_color", score.IsSupportMode ? TacticalTheme.SupportBlueBright : TacticalTheme.Gold);
@@ -183,6 +185,10 @@ public static class ContractSettlementPanel
             breakdownSb.AppendLine($"• 詞條基礎分：+{score.BaseContractScore:N0}");
             breakdownSb.AppendLine($"• 樓層推進分（{totalFloors}F × Lv.{score.TotalRiskLevel} × 10）：+{score.FloorProgressScore:N0}");
             breakdownSb.Append($"• 章節難度係數：×{score.ActDifficultyBonusMultiplier:0.00}");
+            if (score.AbyssBonusMultiplier > 1m)
+            {
+                breakdownSb.Append($"\n• 🔥 絕境協議加成（A10+ 無正收益・3 Boss）：×{score.AbyssBonusMultiplier:0.00}");
+            }
         }
 
         var breakdownLabel = new Label

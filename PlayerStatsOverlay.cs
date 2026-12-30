@@ -36,6 +36,11 @@ public sealed class PlayerTacticalStatsSnapshot
     public int StartMultiHitBonus { get; init; }
     public decimal GoldenChaliceCurrentBonus { get; init; }
     public decimal BishopResearchCurrentBonus { get; init; }
+    public decimal SurvivorContractCurrentBonus { get; init; }
+    public bool SurvivorContractEnergyActive { get; init; }
+    public int NormalCombatWins { get; init; }
+    public int EliteCombatWins { get; init; }
+    public int BossCombatWins { get; init; }
     public int ToyCurrentStrengthDex { get; init; }
     public int KingCrownCurrentStrengthDex { get; init; }
 
@@ -44,6 +49,7 @@ public sealed class PlayerTacticalStatsSnapshot
     public decimal SupportBlockMultiplier { get; init; } = 1m;
     public decimal CollectibleBlockMultiplier { get; init; } = 1m;
     public decimal TotalBlockMultiplier { get; init; } = 1m;
+    public decimal KnightPreceptsCurrentBonus { get; init; }
     public int TopSecretFlatBlockDelta { get; init; }
     public int CombatStartBlockTotal { get; init; }
     public int CombatStartPlating { get; init; }
@@ -104,11 +110,16 @@ public sealed class PlayerTacticalStatsSnapshot
             signedContractCount: contracts.SelectedTagIds.Count,
             targetHasBlock: false,
             skillBoostReady: false,
-            oldFanStacks: safePlayers >= 2 ? safePlayers - 1 : 0);
+            oldFanStacks: safePlayers >= 2 ? safePlayers - 1 : 0,
+            normalWins: contracts.NormalCombatWins,
+            eliteWins: contracts.EliteCombatWins,
+            bossWins: contracts.BossCombatWins);
         decimal colAtkAll = colAtkBase * (1m + col.AllDamageBonusFraction);
-        decimal totalAtk = contractAtk * supportAtk * colAtkAll;
+        decimal totalAtk = contractAtk * supportAtk * colAtkAll * contracts.EnemyAttackDamageTakenMultiplier;
 
-        decimal totalNonAtk = (1m + contracts.PlayerNonAttackDamageBonusFraction) * (1m + col.AllDamageBonusFraction);
+        decimal totalNonAtk = (1m + contracts.PlayerNonAttackDamageBonusFraction)
+                              * (1m + col.AllDamageBonusFraction)
+                              * contracts.EnemyNonAttackDamageTakenMultiplier;
 
         int contractStartStr = contracts.GetPlayerStartPowers()
             .Where(p => p.PowerType == typeof(StrengthPower))
@@ -130,7 +141,7 @@ public sealed class PlayerTacticalStatsSnapshot
 
         decimal contractBlk = contracts.PlayerBlockMultiplier;
         decimal supportBlk = config.HasSupport(SupportContractCatalog.PrepId) ? 1.35m : 1m;
-        decimal colBlk = col.CalculateBlockMultiplier(contracts.SelectedTagIds.Count);
+        decimal colBlk = col.CalculateBlockMultiplier(contracts.SelectedTagIds.Count, currentGold);
         decimal totalBlk = contractBlk * supportBlk * colBlk;
 
         int startBlock = contracts.PlayerCombatStartBonusBlock
@@ -144,7 +155,7 @@ public sealed class PlayerTacticalStatsSnapshot
         decimal restHealMult = healMult * col.RestSiteHealMultiplier;
 
         int maxEnergyDelta = (config.HasSupport(SupportContractCatalog.TacticsId) ? 1 : 0)
-            + col.GetEffectiveMaxEnergyBonus(currentHp, maxHp);
+            + col.GetEffectiveMaxEnergyBonus(currentHp, maxHp, contracts.NormalCombatWins, contracts.EliteCombatWins, contracts.BossCombatWins);
 
         int firstTurnEnergy = contracts.PlayerFirstTurnBonusEnergy
             - contracts.FirstTurnEnergyPenalty
@@ -193,6 +204,11 @@ public sealed class PlayerTacticalStatsSnapshot
             BishopResearchCurrentBonus = col.BonusPerSignedContractFraction > 0m
                 ? Math.Min(0.45m, contracts.SelectedTagIds.Count * col.BonusPerSignedContractFraction)
                 : 0m,
+            SurvivorContractCurrentBonus = col.CalculateSurvivorAttackBonus(contracts.NormalCombatWins, contracts.EliteCombatWins, contracts.BossCombatWins),
+            SurvivorContractEnergyActive = col.IsSurvivorContractCapped(contracts.NormalCombatWins, contracts.EliteCombatWins, contracts.BossCombatWins),
+            NormalCombatWins = contracts.NormalCombatWins,
+            EliteCombatWins = contracts.EliteCombatWins,
+            BossCombatWins = contracts.BossCombatWins,
             ToyCurrentStrengthDex = col.CalculateGoldStrengthDexBonus(currentGold),
             KingCrownCurrentStrengthDex = col.GetEffectiveKingCrownStrengthDex(currentHp, maxHp),
 
@@ -200,6 +216,7 @@ public sealed class PlayerTacticalStatsSnapshot
             SupportBlockMultiplier = supportBlk,
             CollectibleBlockMultiplier = colBlk,
             TotalBlockMultiplier = totalBlk,
+            KnightPreceptsCurrentBonus = col.CalculateGoldBlockBonus(currentGold),
             TopSecretFlatBlockDelta = contracts.TopSecretFlatBlockPenalty,
             CombatStartBlockTotal = startBlock,
             CombatStartPlating = contractStartPlating,
@@ -428,6 +445,12 @@ public static class PlayerStatsOverlay
         sb.AppendLine($"• 開戰常駐力量：{FmtSigned(s.TotalStartStrength)}（詞條 {FmtSigned(s.ContractStartStrength)} ｜ 藏品 {FmtSigned(s.CollectibleStartStrength)}）");
         if (s.StartMultiHitBonus > 0) sb.AppendLine($"• 多段攻擊段數：+{s.StartMultiHitBonus} 段");
         if (s.GoldenChaliceCurrentBonus > 0m) sb.AppendLine($"• 金酒之杯目前增傷：+{s.GoldenChaliceCurrentBonus * 100m:0.#}%（依 {s.CurrentGold}G）");
+        if (s.Collectibles.HasBladeDancePower) sb.AppendLine("• 「刀舞」開戰啟用：打攻擊牌 +1 臨時力量，連打 3 攻擊 +1 永久力量");
+        if (s.Collectibles.HasSurvivorContractScaling)
+        {
+            string capTag = s.SurvivorContractEnergyActive ? " ★已滿層（每回合 +1 能量）" : "";
+            sb.AppendLine($"• 生還者合約累攻：+{s.SurvivorContractCurrentBonus * 100m:0.#}%／35%（普{s.NormalCombatWins}/菁{s.EliteCombatWins}/王{s.BossCombatWins}）{capTag}");
+        }
         if (s.BishopResearchCurrentBonus > 0m) sb.AppendLine($"• 主教的研究目前增幅：+{s.BishopResearchCurrentBonus * 100m:0.#}%（攻防雙加）");
         if (s.ToyCurrentStrengthDex > 0) sb.AppendLine($"• 投幣玩具開戰雙屬性：+{s.ToyCurrentStrengthDex} 力 / +{s.ToyCurrentStrengthDex} 敏");
         if (s.KingCrownCurrentStrengthDex > 0) sb.AppendLine($"• 諸王的冠冕開戰雙屬性：+{s.KingCrownCurrentStrengthDex} 力 / +{s.KingCrownCurrentStrengthDex} 敏");
@@ -441,6 +464,7 @@ public static class PlayerStatsOverlay
     {
         var sb = new StringBuilder();
         sb.AppendLine($"• 卡牌格擋倍率：{FmtPct(s.TotalBlockMultiplier)}（詞條 {FmtPct(s.ContractBlockMultiplier)} × 支援 {FmtPct(s.SupportBlockMultiplier)} × 藏品 {FmtPct(s.CollectibleBlockMultiplier)}）");
+        if (s.KnightPreceptsCurrentBonus > 0m) sb.AppendLine($"• 騎士戒律·新編目前加盾：+{s.KnightPreceptsCurrentBonus * 100m:0.#}%（依 {s.CurrentGold}G）");
         if (s.TopSecretFlatBlockDelta > 0) sb.AppendLine($"• 絕密作戰固定調整：小盾 -{s.TopSecretFlatBlockDelta} ／ 厚盾(≥9) +{s.TopSecretFlatBlockDelta}");
         sb.AppendLine($"• 開戰護甲／覆甲：+{s.CombatStartBlockTotal} 甲" + (s.CombatStartPlating > 0 ? $" ｜ +{s.CombatStartPlating} 層覆甲" : ""));
         sb.AppendLine($"• 開戰敏捷／人工製品：{FmtSigned(s.CombatStartDexterity)} 敏捷 ｜ +{s.CombatStartArtifact} 人工製品" + (s.CombatStartThorns > 0 ? $" ｜ +{s.CombatStartThorns} 荊棘" : ""));

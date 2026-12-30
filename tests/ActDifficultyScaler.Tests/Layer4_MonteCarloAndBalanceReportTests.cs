@@ -203,7 +203,7 @@ public sealed class Layer4_MonteCarloAndBalanceReportTests
         sb.AppendLine();
 
         // 5. 集成戰略收藏品正回饋倍率模擬
-        sb.AppendLine("## 5. 集成戰略收藏品正回饋模擬（共 24 件經典藏品 · 每滿 3 危機點數三選一）");
+        sb.AppendLine($"## 5. 集成戰略收藏品正回饋模擬（共 {CollectibleCatalog.All.Count} 件經典藏品 · 每滿 {CollectibleCatalog.RiskPerCollectible} 危機點數三選一）");
         sb.AppendLine("| 藏品構築情境 | 玩家攻擊倍率 | 玩家格擋倍率 | 額外能量上限 | 商店價格倍率 |");
         sb.AppendLine("|---|---:|---:|---:|---:|");
 
@@ -250,6 +250,8 @@ public sealed class Layer4_MonteCarloAndBalanceReportTests
             f => new
             {
                 summary = f.Summary,
+                originKind = f.OriginKind.ToString(),
+                originLabel = f.OriginLabel,
                 tiers = f.Tiers.ToDictionary(
                     t => t.Id,
                     t => new

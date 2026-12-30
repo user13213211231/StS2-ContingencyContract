@@ -14,6 +14,19 @@ public enum ContractCategory
 }
 
 /// <summary>
+/// 詞條來源分類（供遊戲內外圖鑑標註）：
+/// - OfficialArknights：直接對應《明日方舟》危機合約／尖滅測試／全息模擬官方同名詞條
+/// - ArknightsInspired：取材自《明日方舟》知名頭目／損傷／機制並進行尖塔化改編
+/// - SpireOriginal：專為《殺戮尖塔 2》卡牌構築與多人聯機原創設計的詞條
+/// </summary>
+public enum ContractOriginKind
+{
+    OfficialArknights,
+    ArknightsInspired,
+    SpireOriginal
+}
+
+/// <summary>
 /// 0 分正面「支援合約（協同戰術）」定義：仿明日方舟藍色支援指標，開局前於角色選擇面板勾選。
 /// 啟用任一支援合約時，本局危機合約最終得分與評級固定計為 0 分（支援模式）。
 /// </summary>
@@ -148,6 +161,27 @@ public sealed record ContractEffectSpec
     /// <summary>霜星：永凍寒潮 — 單一核心敵人偶數回合獲 10×人數冰甲，破冰甲給全隊 1 層寒冷、破甲傷給目標 1 層寒冷（5 層轉凍結）。</summary>
     public int FrostNovaSingleTargetBlock { get; init; }
 
+    /// <summary>愛國者：行軍姿態 — 單一核心敵人開戰擁 75% 免傷（每次受擊降 15%，每回合回升 15%）；半血後解除免傷轉毀滅姿態（+4 力、+25% 攻擊）。</summary>
+    public int PatriotMarchSingleTargetPercent { get; init; }
+
+    /// <summary>目標：薩卡茲哨兵 — 多怪戰指定 1 隻敵人為哨兵，受傷未死立刻拉響警報令全體敵人獲力量與護甲。</summary>
+    public int SarkazSentinelStrength { get; init; }
+    public int SarkazSentinelBlock { get; init; }
+
+    /// <summary>源石環境：凋亡損傷 — 破甲 3 次引爆傷害、2 層虛弱並使玩家下回合失去 1 點能量。</summary>
+    public int NecrosisBurstDamage { get; init; }
+    public int NecrosisBurstWeak { get; init; }
+
+    /// <summary>目標：高能源石蟲 — 敵人死亡時自爆對全體玩家造成可格擋傷害。</summary>
+    public int VolatileSlugDeathDamage { get; init; }
+
+    /// <summary>尖滅測試：動力裝甲過載 — 每回合將全戰鬥牌組 N% 的牌附加【高壓鎖定】（每回合限打 2 張，打出使隨機敵人獲本回合 +10% 過載增傷）。</summary>
+    public int MechaLockdownPercent { get; init; }
+
+    /// <summary>源石環境：物理防護／法術防護 — 調整敵人承受攻擊傷害與非攻擊傷害倍率。</summary>
+    public decimal EnemyAttackDamageTakenMultiplier { get; init; } = 1m;
+    public decimal EnemyNonAttackDamageTakenMultiplier { get; init; } = 1m;
+
     /// <summary>目標：偏折力場 — 基礎層數與多人每額外 1 名玩家增加的層數（總次數耗盡即暈眩 1 回合）。</summary>
     public int DeflectionFieldBaseStacks { get; init; }
     public int DeflectionFieldPerExtraPlayer { get; init; }
@@ -273,7 +307,8 @@ public sealed record ContractFamily(
     IReadOnlyList<ContractDefinition> Tiers,
     string? PreviewIconFile = null,
     bool MultiplayerOnly = false,
-    bool IsApex = false)
+    bool IsApex = false,
+    ContractOriginKind OriginKind = ContractOriginKind.OfficialArknights)
 {
     public string CategoryLabel => Category switch
     {
@@ -284,6 +319,14 @@ public sealed record ContractFamily(
         ContractCategory.SpecialRule => "特殊規則",
         ContractCategory.Multiplayer => "多人專屬",
         _ => "其他"
+    };
+
+    public string OriginLabel => OriginKind switch
+    {
+        ContractOriginKind.OfficialArknights => "📘 方舟原作詞條",
+        ContractOriginKind.ArknightsInspired => "🎭 方舟主題改編",
+        ContractOriginKind.SpireOriginal => "✦ 尖塔原創詞條",
+        _ => "✦ 尖塔原創詞條"
     };
 }
 
@@ -303,7 +346,7 @@ public static class ContractCatalog
         BuildFamily("apex_fire_and_steel", "復仇：火與鋼", "CC#12 起源行動：每場指定 1 隻敵人成為紅刀菁英（半血狂暴減傷＋致命傷重生無敵）", ContractCategory.Apex,
         [
             Tier("apex_fire_and_steel_3", "apex_fire_and_steel", "復仇：火與鋼",
-                "全體敵人最大生命 +20%，並於每場戰鬥指定 1 隻核心敵人獲得 1 層人工製品與【復仇：火與鋼】（小怪群不再全員鎖血）：半血以下立刻 +5 力量、回復 12% 最大生命並獲 35% 攻擊減傷；首次受到致命傷害時鎖血 1 點並觸發【重生無敵】（至玩家下回合開始免疫所有攻擊傷害）。",
+                "全體敵人最大生命 +20%，並於每場戰鬥指定 1 隻核心敵人獲得 1 層人工製品與【復仇：火與鋼】（小怪群不再全員鎖血）：半血以下立刻 +5 力量、回復 12% 最大生命並獲 35% 攻擊減傷；首次受到致命傷害時鎖血 1 點並觸發【重生無敵】（至玩家下回合開始免疫所有傷害，含回合結束傷害）。",
                 ContractCategory.Apex, 3, 940,
                 new()
                 {
@@ -441,16 +484,16 @@ public static class ContractCatalog
                 new ContractSignupReward { Gold = 180, RandomUpgrades = 1 })
         ], IsApex: true),
 
-        BuildFamily("apex_mecha_overload", "尖滅測試：動力裝甲過載", "尖滅測試作戰終極指標：高血量裝甲核心與出牌節拍限制", ContractCategory.Apex,
+        BuildFamily("apex_mecha_overload", "尖滅測試：動力裝甲過載", "尖滅測試作戰終極指標：高血量裝甲核心、首回合免傷＋每回合 40% 全牌組【高壓鎖定】（限打 2 張、打出疊敵方過載）", ContractCategory.Apex,
         [
             Tier("apex_mecha_overload_3", "apex_mecha_overload", "尖滅測試：動力裝甲過載",
-                "全體敵人最大生命額外 +45%、開場獲得【鐵壁防禦】（第 1 回合免傷 45%），且全體玩家開場獲得【交戰區限制】（每回合最多打出 8 張牌）。",
+                "全體敵人最大生命額外 +45%、開場獲得【鐵壁防禦】（第 1 回合免傷 45%），且全體玩家開場獲得【高壓鎖定】：每回合開始將全戰鬥牌組 40% 的牌附加紅金【高壓鎖定】標記，帶標記的牌每回合最多只能打出 2 張，且每打出 1 張會使隨機 1 名存活敵人獲得【裝甲過載】（本回合攻擊傷害 +10%）！",
                 ContractCategory.Apex, 3, 940,
                 new()
                 {
                     EnemyHpBonus = 0.45m,
                     EnemyStartPowers = [new(typeof(FirstTurnGuardPower), 45)],
-                    PlayerStartPowers = [new(typeof(TempoShacklePower), 8)]
+                    MechaLockdownPercent = 40
                 },
                 new ContractSignupReward { RandomRelics = 1, Gold = 100 })
         ], PreviewIconFile: "power_mecha_overload.png", IsApex: true),
@@ -467,6 +510,19 @@ public static class ContractCatalog
                 },
                 new ContractSignupReward { RandomRelics = 1, Gold = 100 })
         ], PreviewIconFile: "power_frostnova.png", IsApex: true),
+
+        BuildFamily("apex_patriot", "愛國者：行軍姿態", "PRTS 苦難搖籃：每場指定 1 隻敵人開戰擁 75% 全傷減免（每次受擊 -15%，每回合回升 15%），半血後轉毀滅姿態狂暴重擊", ContractCategory.Apex,
+        [
+            Tier("apex_patriot_3", "apex_patriot", "愛國者：行軍姿態",
+                "全體敵人最大生命 +25%，並於每場戰鬥指定 1 隻核心敵人獲得【行軍姿態】：開場擁有 75% 全傷害減免，每次受擊減免降低 15%（最低 0%），每回合開始自動回升 15%（最高 75%）。當生命值低於 50% 時立刻轉入【毀滅姿態】：永久解除減傷，立刻獲得 +4 力量且攻擊傷害額外 +25%！",
+                ContractCategory.Apex, 3, 950,
+                new()
+                {
+                    EnemyHpBonus = 0.25m,
+                    PatriotMarchSingleTargetPercent = 75
+                },
+                new ContractSignupReward { RandomRelics = 1, Gold = 120 })
+        ], PreviewIconFile: "power_patriot.png", IsApex: true),
 
         // === 1. 敵方強化與戰術機制類（風險與收益並存：破招回饋 ＋ 雙面刃紅利） ===
         BuildFamily("herald_command", "目標：傳令兵指令", "可破解＋正回饋：1 隻傳令兵開全場光環，擊殺後其餘敵人全體虛弱", ContractCategory.EnemyBuff,
@@ -539,18 +595,18 @@ public static class ContractCatalog
                 benefitSummary: "戰勝額外金幣 +28")
         ], PreviewIconFile: "power_formation.png"),
 
-        BuildFamily("frontline_advance", "目標：陣地推進", "可破解＋續航回饋：敵人整回合未見血則加力量，戰勝後回復生命", ContractCategory.EnemyBuff,
+        BuildFamily("frontline_advance", "目標：陣地推進", "可破解＋微續航：敵人整回合未見血則加力量，戰勝後少量回復生命", ContractCategory.EnemyBuff,
         [
             Tier("frontline_advance_1", "frontline_advance", "目標：陣地推進 I",
-                "全體敵人開場獲得【陣地推進 1】：整回合未受到生命傷害則其回合開始 +1 力量（打掉 ≥1 血即破解）。【正收益】每場戰勝全隊額外回復 4 HP。",
+                "全體敵人開場獲得【陣地推進 1】：整回合未受到生命傷害則其回合開始 +1 力量（打掉 ≥1 血即破解）。【正收益】每場戰勝全隊額外回復 2 HP。",
                 ContractCategory.EnemyBuff, 1, 130,
-                new() { EnemyStartPowers = [new(typeof(FrontlineAdvancePower), 1)], VictoryBonusHeal = 4 },
-                benefitSummary: "戰勝全隊額外回復 +4 HP"),
+                new() { EnemyStartPowers = [new(typeof(FrontlineAdvancePower), 1)], VictoryBonusHeal = 2 },
+                benefitSummary: "戰勝全隊額外回復 +2 HP"),
             Tier("frontline_advance_2", "frontline_advance", "目標：陣地推進 II",
-                "全體敵人開場獲得【陣地推進 2】：整回合未受到生命傷害則其回合開始 +2 力量（打掉 ≥1 血即破解）。【正收益】每場戰勝全隊額外回復 7 HP。",
+                "全體敵人開場獲得【陣地推進 2】：整回合未受到生命傷害則其回合開始 +2 力量（打掉 ≥1 血即破解）。【正收益】每場戰勝全隊額外回復 3 HP。",
                 ContractCategory.EnemyBuff, 2, 310,
-                new() { EnemyStartPowers = [new(typeof(FrontlineAdvancePower), 2)], VictoryBonusHeal = 7 },
-                benefitSummary: "戰勝全隊額外回復 +7 HP")
+                new() { EnemyStartPowers = [new(typeof(FrontlineAdvancePower), 2)], VictoryBonusHeal = 3 },
+                benefitSummary: "戰勝全隊額外回復 +3 HP")
         ], PreviewIconFile: "power_frontline.png"),
 
         BuildFamily("deflection_field", "目標：偏折力場", "可破解＋破膜控場：整場總次數受擊減傷 50%（多人自動加層），耗盡次數後立刻擊暈敵人 1 回合", ContractCategory.EnemyBuff,
@@ -580,6 +636,48 @@ public static class ContractCatalog
                 new() { BattlefieldGhostPercent = 50 },
                 benefitSummary: "AOE 破隱：立即顯形並附 2 層易傷")
         ], PreviewIconFile: "power_ghost.png"),
+
+        BuildFamily("sarkaz_sentinel", "目標：薩卡茲哨兵", "PRTS 淬火塵霾：多怪戰 1 隻敵人沉睡警戒，受傷未死立刻拉響警報強化全場（考驗控 AOE 與斬殺）", ContractCategory.EnemyBuff,
+        [
+            Tier("sarkaz_sentinel_1", "sarkaz_sentinel", "目標：薩卡茲哨兵 I",
+                "多怪戰指定 1 隻敵人獲【薩卡茲哨兵】：未受擊前保持靜默；一旦受傷且未被當場擊殺，立刻拉響警報令全體敵人獲 +2 力量、6 × 玩家人數 護甲，並將非攻擊意圖的敵人強制切換為攻擊意圖（單怪戰改獲 +1 力量）！【可破解】控管 AOE 並集中單回合秒殺或留到最後擊殺即可完全不觸發警報。",
+                ContractCategory.EnemyBuff, 1, 140,
+                new() { SarkazSentinelStrength = 2, SarkazSentinelBlock = 6 },
+                benefitSummary: "單回合秒殺或最後擊殺：0 警報破解"),
+            Tier("sarkaz_sentinel_2", "sarkaz_sentinel", "目標：薩卡茲哨兵 II",
+                "多怪戰指定 1 隻敵人獲【薩卡茲哨兵】：未受擊前保持靜默；一旦受傷且未被當場擊殺，立刻拉響警報令全體敵人獲 +4 力量、10 × 玩家人數 護甲，並將非攻擊意圖的敵人強制切換為攻擊意圖（單怪戰改獲 +2 力量）！【可破解】控管 AOE 並集中單回合秒殺或留到最後擊殺即可完全不觸發警報。",
+                ContractCategory.EnemyBuff, 2, 320,
+                new() { SarkazSentinelStrength = 4, SarkazSentinelBlock = 10 },
+                benefitSummary: "單回合秒殺或最後擊殺：0 警報破解")
+        ], PreviewIconFile: "power_sentinel.png"),
+
+        BuildFamily("physical_ward", "源石環境：物理防護", "PRTS 淬火塵霾：敵人降低受到的攻擊牌傷害，但對非攻擊傷害（毒／充能球／能力）更脆弱", ContractCategory.EnemyBuff,
+        [
+            Tier("physical_ward_1", "physical_ward", "源石環境：物理防護 I",
+                "所有敵人受到的攻擊傷害降低 15%。【正收益】所有敵人受到的非攻擊傷害（毒／充能球／能力／藏品直傷）額外 +12%！",
+                ContractCategory.EnemyBuff, 1, 120,
+                new() { EnemyAttackDamageTakenMultiplier = 0.85m, EnemyNonAttackDamageTakenMultiplier = 1.12m },
+                benefitSummary: "敵方受非攻擊傷害 +12%（攻擊 -15%）"),
+            Tier("physical_ward_2", "physical_ward", "源石環境：物理防護 II",
+                "所有敵人受到的攻擊傷害降低 25%。【正收益】所有敵人受到的非攻擊傷害（毒／充能球／能力／藏品直傷）額外 +20%！",
+                ContractCategory.EnemyBuff, 2, 280,
+                new() { EnemyAttackDamageTakenMultiplier = 0.75m, EnemyNonAttackDamageTakenMultiplier = 1.20m },
+                benefitSummary: "敵方受非攻擊傷害 +20%（攻擊 -25%）")
+        ]),
+
+        BuildFamily("arts_ward", "源石環境：法術防護", "PRTS 淬火塵霾：敵人降低受到的非攻擊傷害，但受到直接攻擊牌傷害更高", ContractCategory.EnemyBuff,
+        [
+            Tier("arts_ward_1", "arts_ward", "源石環境：法術防護 I",
+                "所有敵人受到的非攻擊傷害（毒／充能球／能力／藏品直傷）降低 20%。【正收益】所有敵人受到的直接攻擊傷害額外 +10%！",
+                ContractCategory.EnemyBuff, 1, 120,
+                new() { EnemyNonAttackDamageTakenMultiplier = 0.80m, EnemyAttackDamageTakenMultiplier = 1.10m },
+                benefitSummary: "敵方受直接攻擊傷害 +10%（非攻 -20%）"),
+            Tier("arts_ward_2", "arts_ward", "源石環境：法術防護 II",
+                "所有敵人受到的非攻擊傷害（毒／充能球／能力／藏品直傷）降低 35%。【正收益】所有敵人受到的直接攻擊傷害額外 +16%！",
+                ContractCategory.EnemyBuff, 2, 280,
+                new() { EnemyNonAttackDamageTakenMultiplier = 0.65m, EnemyAttackDamageTakenMultiplier = 1.16m },
+                benefitSummary: "敵方受直接攻擊傷害 +16%（非攻 -35%）")
+        ]),
 
         BuildFamily("enemy_hp", "源石環境：活性", "方舟經典基礎指標：提升所有敵人的最大生命值", ContractCategory.EnemyBuff,
         [
@@ -725,6 +823,28 @@ public static class ContractCatalog
                     NervousImpairmentBurstWeak = 1
                 })
         ], PreviewIconFile: "power_nervous.png"),
+
+        BuildFamily("necrosis_impairment", "源石環境：凋亡損傷", "PRTS 淬火塵霾：破甲 3 次引爆凋亡傷害、2 層虛弱並令下回合少 1 點能量（滿防即不推進）", ContractCategory.PlayerLimit,
+        [
+            Tier("necrosis_impairment_1", "necrosis_impairment", "源石環境：凋亡損傷 I",
+                "開局獲【凋亡損傷 3】：每次承受敵方破甲傷害計數 -1，歸零時爆發 6 點傷害、施加 2 層虛弱並使下回合開始失去 1 點能量（爆條當回合進冷卻，完全格擋不推進損傷條）。",
+                ContractCategory.PlayerLimit, 1, 140,
+                new()
+                {
+                    PlayerStartPowers = [new(typeof(NecrosisImpairmentPower), 3)],
+                    NecrosisBurstDamage = 6,
+                    NecrosisBurstWeak = 2
+                }),
+            Tier("necrosis_impairment_2", "necrosis_impairment", "源石環境：凋亡損傷 II",
+                "開局獲【凋亡損傷 3】：每次承受敵方破甲傷害計數 -1，歸零時爆發 10 點傷害、施加 2 層虛弱並使下回合開始失去 1 點能量（爆條當回合進冷卻，完全格擋不推進損傷條）。",
+                ContractCategory.PlayerLimit, 2, 320,
+                new()
+                {
+                    PlayerStartPowers = [new(typeof(NecrosisImpairmentPower), 3)],
+                    NecrosisBurstDamage = 10,
+                    NecrosisBurstWeak = 2
+                })
+        ], PreviewIconFile: "power_necrosis.png"),
 
         BuildFamily("originium_erosion", "源石環境：侵蝕", "雙面刃：戰鬥中敵我雙方血上限同時削減（我方降幅較高，敵方降幅較少）", ContractCategory.PlayerLimit,
         [
@@ -1021,12 +1141,12 @@ public static class ContractCatalog
         BuildFamily("enemy_multihit", "目標：反集群", "雙面刃：敵方多段連擊段數增加，我方開場獲少量荊棘反傷", ContractCategory.SpecialRule,
         [
             Tier("enemy_multihit_1", "enemy_multihit", "目標：反集群 I",
-                "敵人多段攻擊段數 +1。【正收益】全體玩家開場獲得 1 層荊棘。",
+                "敵人多段攻擊段數 +1（受【連擊過載】影響的多段攻擊單段傷害調整為原傷 70%）。【正收益】全體玩家開場獲得 1 層荊棘。",
                 ContractCategory.SpecialRule, 1, 190,
                 new() { EnemyStartPowers = [new(typeof(MultiHitOverloadPower), 1)], PlayerStartPowers = [new(typeof(ThornsPower), 1)] },
                 benefitSummary: "開戰全隊獲 1 層荊棘"),
             Tier("enemy_multihit_2", "enemy_multihit", "目標：反集群 II",
-                "敵人多段攻擊段數 +2。【正收益】全體玩家開場獲得 2 層荊棘。",
+                "敵人多段攻擊段數 +2（受【連擊過載】影響的多段攻擊單段傷害調整為原傷 70%）。【正收益】全體玩家開場獲得 2 層荊棘。",
                 ContractCategory.SpecialRule, 2, 420,
                 new() { EnemyStartPowers = [new(typeof(MultiHitOverloadPower), 2)], PlayerStartPowers = [new(typeof(ThornsPower), 2)] },
                 benefitSummary: "開戰全隊獲 2 層荊棘")
@@ -1058,19 +1178,33 @@ public static class ContractCatalog
                 new() { EnemyStartPowers = [new(typeof(ThornsPower), 2)] })
         ]),
 
-        BuildFamily("enemy_bloodthirst", "目標：嗜血反撲", "雙面刃：敵人破甲吸血，但我方戰勝後同樣奪取回血續航", ContractCategory.SpecialRule,
+        BuildFamily("enemy_bloodthirst", "目標：嗜血反撲", "雙面刃：敵人破甲吸血，我方戰勝後少量奪取回血", ContractCategory.SpecialRule,
         [
             Tier("enemy_bloodthirst_1", "enemy_bloodthirst", "目標：嗜血反撲 I",
-                "敵人獲【嗜血反撲 35%】（破甲回血 35%）。【正收益】每場戰勝後全體玩家額外回復 +5 HP！",
+                "敵人獲【嗜血反撲 35%】（破甲回血 35%）。【正收益】每場戰勝後全體玩家額外回復 +2 HP！",
                 ContractCategory.SpecialRule, 1, 140,
-                new() { EnemyStartPowers = [new(typeof(BloodthirstPower), 35)], VictoryBonusHeal = 5 },
-                benefitSummary: "戰勝全隊回復 +5 HP"),
+                new() { EnemyStartPowers = [new(typeof(BloodthirstPower), 35)], VictoryBonusHeal = 2 },
+                benefitSummary: "戰勝全隊回復 +2 HP"),
             Tier("enemy_bloodthirst_2", "enemy_bloodthirst", "目標：嗜血反撲 II",
-                "敵人獲【嗜血反撲 70%】（破甲回血 70%）。【正收益】每場戰勝後全體玩家額外回復 +9 HP！",
+                "敵人獲【嗜血反撲 70%】（破甲回血 70%）。【正收益】每場戰勝後全體玩家額外回復 +4 HP！",
                 ContractCategory.SpecialRule, 2, 300,
-                new() { EnemyStartPowers = [new(typeof(BloodthirstPower), 70)], VictoryBonusHeal = 9 },
-                benefitSummary: "戰勝全隊回復 +9 HP")
+                new() { EnemyStartPowers = [new(typeof(BloodthirstPower), 70)], VictoryBonusHeal = 4 },
+                benefitSummary: "戰勝全隊回復 +4 HP")
         ], PreviewIconFile: "power_bloodthirst.png"),
+
+        BuildFamily("volatile_slug", "目標：高能源石蟲", "PRTS 戰術演習：敵人死亡自爆對全隊造成可格擋傷害（擊殺前留盾防爆），戰勝獲額外賞金", ContractCategory.SpecialRule,
+        [
+            Tier("volatile_slug_1", "volatile_slug", "目標：高能源石蟲 I",
+                "所有敵人開場獲【高能自爆 6】：死亡時發生自爆，對全體存活玩家造成 6 點傷害（可被護甲格擋）。【正收益】每場戰勝全隊額外獲得 +15 金幣！",
+                ContractCategory.SpecialRule, 1, 130,
+                new() { EnemyStartPowers = [new(typeof(VolatileSlugPower), 6)], VolatileSlugDeathDamage = 6, VictoryBonusGold = 15 },
+                benefitSummary: "擊殺前留盾防爆 · 戰勝額外 +15 金幣"),
+            Tier("volatile_slug_2", "volatile_slug", "目標：高能源石蟲 II",
+                "所有敵人開場獲【高能自爆 10】：死亡時發生自爆，對全體存活玩家造成 10 點傷害（可被護甲格擋）。【正收益】每場戰勝全隊額外獲得 +28 金幣！",
+                ContractCategory.SpecialRule, 2, 300,
+                new() { EnemyStartPowers = [new(typeof(VolatileSlugPower), 10)], VolatileSlugDeathDamage = 10, VictoryBonusGold = 28 },
+                benefitSummary: "擊殺前留盾防爆 · 戰勝額外 +28 金幣")
+        ], PreviewIconFile: "power_volatile.png"),
 
         BuildFamily("corrosive_gas", "環境：腐蝕氣體", "PRTS 經典流派檢定：削弱攻擊牌傷害，大幅強化非攻擊傷害（毒／充能球／能力）", ContractCategory.SpecialRule,
         [
@@ -1112,7 +1246,7 @@ public static class ContractCatalog
         BuildFamily("mutual_multihit", "協定：雙向過載", "雙面刃：敵我雙方同時獲得多段攻擊增段（高爽感互拚局）", ContractCategory.SpecialRule,
         [
             Tier("mutual_multihit_1", "mutual_multihit", "協定：雙向過載 I",
-                "開戰敵我雙方皆獲得 1 層【連擊過載】（多段攻擊段數 +1）。",
+                "開戰敵我雙方皆獲得 1 層【連擊過載】（多段攻擊段數 +1，單段傷害調整為原傷 70%）。",
                 ContractCategory.SpecialRule, 1, 120,
                 new()
                 {
@@ -1121,7 +1255,7 @@ public static class ContractCatalog
                 },
                 benefitSummary: "我方多段攻擊同步 +1 段"),
             Tier("mutual_multihit_2", "mutual_multihit", "協定：雙向過載 II",
-                "開戰敵我雙方皆獲得 2 層【連擊過載】（多段攻擊段數 +2）。",
+                "開戰敵我雙方皆獲得 2 層【連擊過載】（多段攻擊段數 +2，單段傷害調整為原傷 70%）。",
                 ContractCategory.SpecialRule, 2, 250,
                 new()
                 {
@@ -1176,32 +1310,46 @@ public static class ContractCatalog
                 benefitSummary: "每回合全隊每人 +8 聯合護盾")
         ], PreviewIconFile: "power_fate_chain.png", MultiplayerOnly: true),
 
-        BuildFamily("mp_death_frenzy", "協同：陣亡狂潮", "多人雙面刃：隊友陣亡觸發敵方狂暴，但全員生還通關獲豐厚獎金與補血", ContractCategory.Multiplayer,
+        BuildFamily("mp_death_frenzy", "協同：陣亡狂潮", "多人雙面刃：隊友陣亡觸發敵方狂暴，但全員生還通關獲獎金與微幅補血", ContractCategory.Multiplayer,
         [
             Tier("mp_death_frenzy_1", "mp_death_frenzy", "協同：陣亡狂潮 I",
-                "任一隊友陣亡時敵人回血 20% 並 +2 力量。【雙面刃收益】全員存活贏得戰鬥時，全隊獲得 +25 金幣與回復 +5 HP！",
+                "任一隊友陣亡時敵人回血 20% 並 +2 力量。【雙面刃收益】全員存活贏得戰鬥時，全隊獲得 +25 金幣與回復 +2 HP！",
                 ContractCategory.Multiplayer, 1, 170,
                 new()
                 {
                     TeammateDeathEnemyHealFraction = 0.20m,
                     TeammateDeathEnemyStrength = 2,
                     SurvivalVictoryBonusGold = 25,
-                    SurvivalVictoryBonusHeal = 5
+                    SurvivalVictoryBonusHeal = 2
                 },
-                benefitSummary: "全員生還通關：+25 金幣、+5 HP"),
+                benefitSummary: "全員生還通關：+25 金幣、+2 HP"),
             Tier("mp_death_frenzy_2", "mp_death_frenzy", "協同：陣亡狂潮 II",
-                "任一隊友陣亡時敵人回血 30% 並 +4 力量。【雙面刃收益】全員存活贏得戰鬥時，全隊獲得 +45 金幣與回復 +7 HP！",
+                "任一隊友陣亡時敵人回血 30% 並 +4 力量。【雙面刃收益】全員存活贏得戰鬥時，全隊獲得 +45 金幣與回復 +3 HP！",
                 ContractCategory.Multiplayer, 2, 390,
                 new()
                 {
                     TeammateDeathEnemyHealFraction = 0.30m,
                     TeammateDeathEnemyStrength = 4,
                     SurvivalVictoryBonusGold = 45,
-                    SurvivalVictoryBonusHeal = 7
+                    SurvivalVictoryBonusHeal = 3
                 },
-                benefitSummary: "全員生還通關：+45 金幣、+7 HP")
+                benefitSummary: "全員生還通關：+45 金幣、+3 HP")
         ], MultiplayerOnly: true)
     ];
+
+    public static ContractOriginKind ResolveOriginKind(string familyId) => familyId switch
+    {
+        "apex_blood_knight" or "apex_frostnova" or "zizai_shield_check" or "nervous_impairment" or "enemy_enrage" =>
+            ContractOriginKind.ArknightsInspired,
+
+        "formation_synergy" or "frontline_advance" or "deflection_field" or "enemy_start_block" or
+        "enemy_start_str" or "heal_reduce" or "shop_tax" or "gold_cut" or "reward_card_cut" or
+        "enemy_artifact" or "enemy_thorns" or "enemy_bloodthirst" or "mutual_multihit" or
+        "mp_focus_hunt" or "mp_fate_chain" or "mp_death_frenzy" =>
+            ContractOriginKind.SpireOriginal,
+
+        _ => ContractOriginKind.OfficialArknights
+    };
 
     public static readonly IReadOnlyList<ContractDefinition> All =
         Families.SelectMany(f => f.Tiers).ToList();
@@ -1223,7 +1371,7 @@ public static class ContractCatalog
         string? PreviewIconFile = null,
         bool MultiplayerOnly = false,
         bool IsApex = false) =>
-        new(familyId, name, summary, category, tiers, PreviewIconFile, MultiplayerOnly, IsApex);
+        new(familyId, name, summary, category, tiers, PreviewIconFile, MultiplayerOnly, IsApex, ResolveOriginKind(familyId));
 
     private static ContractDefinition Tier(
         string id,
@@ -1325,9 +1473,26 @@ public sealed class ContractRunState
     /// <summary>每位玩家已完成的收藏品三選一次數（key = player.NetId.ToString()）。</summary>
     public Dictionary<string, int> PlayerCollectibleClaimedCount { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>整局已通關的普通／菁英／Boss 戰鬥場次（供「生還者合約」全場追溯計算）。</summary>
+    public int NormalCombatWins { get; set; }
+    public int EliteCombatWins { get; set; }
+    public int BossCombatWins { get; set; }
+
+    /// <summary>絕境協議（A10+ 模式）：取消一般詞條雙面刃正收益、第 3 幕關底轉盤追加終極協議與第 3 隻隨機 Boss。</summary>
+    public bool AbyssModeActive { get; set; }
+    public bool AbyssFinalBossTriggered { get; set; }
+    public bool AbyssFinalBossInProgress { get; set; }
+    public bool AbyssFinalBossCompleted { get; set; }
+    public string? AbyssBonusApexTagId { get; set; }
+    public string? AbyssBonusBossId { get; set; }
+    public int BonusCollectiblePicks { get; set; }
+
     public void Normalize()
     {
         if (SchemaVersion <= 0) SchemaVersion = 5;
+        if (NormalCombatWins < 0) NormalCombatWins = 0;
+        if (EliteCombatWins < 0) EliteCombatWins = 0;
+        if (BossCombatWins < 0) BossCombatWins = 0;
         SelectedTagIds ??= [];
         PendingOfferFamilyIds ??= [];
         PendingOfferTierIndices ??= new(StringComparer.Ordinal);
@@ -1404,6 +1569,7 @@ public sealed class ContractRunState
         if (SkippedCount < 0) SkippedCount = 0;
         if (LastProcessedMilestone < 0) LastProcessedMilestone = 0;
         if (PendingMilestone < 0) PendingMilestone = 0;
+        if (BonusCollectiblePicks < 0) BonusCollectiblePicks = 0;
     }
 
     public static string PlayerKey(ulong netId) => netId.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -1418,7 +1584,7 @@ public sealed class ContractRunState
         CollectibleCatalog.Aggregate(GetPlayerCollectibleIds(netId));
 
     public int GetTotalUnlockedCollectiblePicks() =>
-        Math.Max(0, TotalRiskLevel / CollectibleCatalog.RiskPerCollectible);
+        Math.Max(0, TotalRiskLevel / CollectibleCatalog.RiskPerCollectible) + Math.Max(0, BonusCollectiblePicks);
 
     public int GetPendingCollectiblePicks(ulong netId)
     {
@@ -1500,7 +1666,9 @@ public sealed class ContractRunState
         ActiveDefinitions.SelectMany(d => d.Effects.EnemyStartPowers);
 
     public IEnumerable<ContractPowerGrant> GetPlayerStartPowers() =>
-        ActiveDefinitions.SelectMany(d => d.Effects.PlayerStartPowers);
+        AbyssModeActive
+            ? Array.Empty<ContractPowerGrant>()
+            : ActiveDefinitions.SelectMany(d => d.Effects.PlayerStartPowers);
 
     public int GetEnemyEnrageStrengthForRound(int roundNumber) =>
         ActiveDefinitions
@@ -1540,7 +1708,14 @@ public sealed class ContractRunState
 
     [JsonIgnore]
     public decimal PlayerAttackMultiplier =>
-        Math.Clamp(ActiveDefinitions.Aggregate(1m, (acc, d) => acc * d.Effects.PlayerAttackMultiplier), 0.25m, 3.00m);
+        Math.Clamp(
+            ActiveDefinitions.Aggregate(1m, (acc, d) =>
+            {
+                decimal m = d.Effects.PlayerAttackMultiplier;
+                return AbyssModeActive && m > 1m ? acc : acc * m;
+            }),
+            0.25m,
+            3.00m);
 
     [JsonIgnore]
     public decimal HealMultiplier =>
@@ -1548,7 +1723,14 @@ public sealed class ContractRunState
 
     [JsonIgnore]
     public decimal PlayerBlockMultiplier =>
-        Math.Clamp(ActiveDefinitions.Aggregate(1m, (acc, d) => acc * d.Effects.PlayerBlockMultiplier), 0.25m, 3.00m);
+        Math.Clamp(
+            ActiveDefinitions.Aggregate(1m, (acc, d) =>
+            {
+                decimal m = d.Effects.PlayerBlockMultiplier;
+                return AbyssModeActive && m > 1m ? acc : acc * m;
+            }),
+            0.25m,
+            3.00m);
 
     [JsonIgnore]
     public decimal ShopPriceMultiplier =>
@@ -1564,16 +1746,16 @@ public sealed class ContractRunState
 
     [JsonIgnore]
     public decimal EnemyCombatMaxHpReductionFraction =>
-        Math.Clamp(ActiveDefinitions.Sum(d => d.Effects.EnemyCombatMaxHpReductionFraction), 0m, 0.50m);
+        AbyssModeActive ? 0m : Math.Clamp(ActiveDefinitions.Sum(d => d.Effects.EnemyCombatMaxHpReductionFraction), 0m, 0.50m);
 
     [JsonIgnore]
-    public int StrategicDispatchTriggerEnergy => ActiveDefinitions.Sum(d => d.Effects.StrategicDispatchTriggerEnergy);
+    public int StrategicDispatchTriggerEnergy => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.StrategicDispatchTriggerEnergy);
 
     [JsonIgnore]
-    public int StrategicDispatchTriggerDraw => ActiveDefinitions.Sum(d => d.Effects.StrategicDispatchTriggerDraw);
+    public int StrategicDispatchTriggerDraw => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.StrategicDispatchTriggerDraw);
 
     [JsonIgnore]
-    public int NutritiousVictoryMaxHp => ActiveDefinitions.Sum(d => d.Effects.NutritiousVictoryMaxHp);
+    public int NutritiousVictoryMaxHp => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.NutritiousVictoryMaxHp);
 
     [JsonIgnore]
     public int NervousImpairmentBurstDamage => ActiveDefinitions.Sum(d => d.Effects.NervousImpairmentBurstDamage);
@@ -1648,6 +1830,49 @@ public sealed class ContractRunState
     public int FrostNovaSingleTargetBlock => ActiveDefinitions.Max(d => (int?)d.Effects.FrostNovaSingleTargetBlock) ?? 0;
 
     [JsonIgnore]
+    public int PatriotMarchSingleTargetPercent => ActiveDefinitions.Max(d => (int?)d.Effects.PatriotMarchSingleTargetPercent) ?? 0;
+
+    [JsonIgnore]
+    public int SarkazSentinelStrength => ActiveDefinitions.Max(d => (int?)d.Effects.SarkazSentinelStrength) ?? 0;
+
+    [JsonIgnore]
+    public int SarkazSentinelBlock => ActiveDefinitions.Max(d => (int?)d.Effects.SarkazSentinelBlock) ?? 0;
+
+    [JsonIgnore]
+    public int NecrosisBurstDamage => ActiveDefinitions.Sum(d => d.Effects.NecrosisBurstDamage);
+
+    [JsonIgnore]
+    public int NecrosisBurstWeak => ActiveDefinitions.Sum(d => d.Effects.NecrosisBurstWeak);
+
+    [JsonIgnore]
+    public int VolatileSlugDeathDamage => ActiveDefinitions.Sum(d => d.Effects.VolatileSlugDeathDamage);
+
+    [JsonIgnore]
+    public int MechaLockdownPercent => ActiveDefinitions.Max(d => (int?)d.Effects.MechaLockdownPercent) ?? 0;
+
+    [JsonIgnore]
+    public decimal EnemyAttackDamageTakenMultiplier =>
+        Math.Clamp(
+            ActiveDefinitions.Aggregate(1m, (acc, d) =>
+            {
+                decimal m = d.Effects.EnemyAttackDamageTakenMultiplier;
+                return AbyssModeActive && m > 1m ? acc : acc * m;
+            }),
+            0.35m,
+            2.00m);
+
+    [JsonIgnore]
+    public decimal EnemyNonAttackDamageTakenMultiplier =>
+        Math.Clamp(
+            ActiveDefinitions.Aggregate(1m, (acc, d) =>
+            {
+                decimal m = d.Effects.EnemyNonAttackDamageTakenMultiplier;
+                return AbyssModeActive && m > 1m ? acc : acc * m;
+            }),
+            0.35m,
+            2.00m);
+
+    [JsonIgnore]
     public int DeflectionFieldBaseStacks => ActiveDefinitions.Sum(d => d.Effects.DeflectionFieldBaseStacks);
 
     [JsonIgnore]
@@ -1664,13 +1889,15 @@ public sealed class ContractRunState
     public int BattlefieldGhostPercent => ActiveDefinitions.Max(d => (int?)d.Effects.BattlefieldGhostPercent) ?? 0;
 
     [JsonIgnore]
-    public decimal PlayerNonAttackDamageBonusFraction => ActiveDefinitions.Sum(d => d.Effects.PlayerNonAttackDamageBonusFraction);
+    public decimal PlayerNonAttackDamageBonusFraction =>
+        AbyssModeActive ? 0m : ActiveDefinitions.Sum(d => d.Effects.PlayerNonAttackDamageBonusFraction);
 
     [JsonIgnore]
     public int BreachPenaltyEnemyBlockPerEnergy => ActiveDefinitions.Sum(d => d.Effects.BreachPenaltyEnemyBlockPerEnergy);
 
     [JsonIgnore]
-    public int BreachPenaltyZeroEnergyBonusDraw => ActiveDefinitions.Sum(d => d.Effects.BreachPenaltyZeroEnergyBonusDraw);
+    public int BreachPenaltyZeroEnergyBonusDraw =>
+        AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.BreachPenaltyZeroEnergyBonusDraw);
 
     [JsonIgnore]
     public int TargetedErosionEnemyBlock => ActiveDefinitions.Sum(d => d.Effects.TargetedErosionEnemyBlock);
@@ -1679,7 +1906,8 @@ public sealed class ContractRunState
     public int TargetedErosionEnemyStrength => ActiveDefinitions.Sum(d => d.Effects.TargetedErosionEnemyStrength);
 
     [JsonIgnore]
-    public int TargetedErosionPlayerEnergy => ActiveDefinitions.Sum(d => d.Effects.TargetedErosionPlayerEnergy);
+    public int TargetedErosionPlayerEnergy =>
+        AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.TargetedErosionPlayerEnergy);
 
     [JsonIgnore]
     public int HeraldAuraPercent => ActiveDefinitions.Max(d => (int?)d.Effects.HeraldAuraPercent) ?? 0;
@@ -1691,10 +1919,10 @@ public sealed class ContractRunState
     public int TopSecretFlatBlockPenalty => ActiveDefinitions.Sum(d => d.Effects.TopSecretFlatBlockPenalty);
 
     [JsonIgnore]
-    public int NutritiousVictoryHeal => ActiveDefinitions.Sum(d => d.Effects.NutritiousVictoryHeal);
+    public int NutritiousVictoryHeal => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.NutritiousVictoryHeal);
 
     [JsonIgnore]
-    public int NutritiousVictoryGold => ActiveDefinitions.Sum(d => d.Effects.NutritiousVictoryGold);
+    public int NutritiousVictoryGold => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.NutritiousVictoryGold);
 
     [JsonIgnore]
     public int LastLinePenaltyStrength => ActiveDefinitions.Sum(d => d.Effects.LastLinePenaltyStrength);
@@ -1724,57 +1952,57 @@ public sealed class ContractRunState
     [JsonIgnore]
     public int TeammateDeathEnemyStrength => ActiveDefinitions.Sum(d => d.Effects.TeammateDeathEnemyStrength);
 
-    // === 階段 2：風險與收益並存正回饋聚合屬性 ===
+    // === 階段 2：風險與收益並存正回饋聚合屬性（絕境協議模式下全數關閉） ===
     [JsonIgnore]
-    public int VictoryBonusGold => ActiveDefinitions.Sum(d => d.Effects.VictoryBonusGold);
+    public int VictoryBonusGold => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.VictoryBonusGold);
 
     [JsonIgnore]
-    public int VictoryBonusHeal => ActiveDefinitions.Sum(d => d.Effects.VictoryBonusHeal);
+    public int VictoryBonusHeal => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.VictoryBonusHeal);
 
     [JsonIgnore]
-    public int SurvivalVictoryBonusGold => ActiveDefinitions.Sum(d => d.Effects.SurvivalVictoryBonusGold);
+    public int SurvivalVictoryBonusGold => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.SurvivalVictoryBonusGold);
 
     [JsonIgnore]
-    public int SurvivalVictoryBonusHeal => ActiveDefinitions.Sum(d => d.Effects.SurvivalVictoryBonusHeal);
+    public int SurvivalVictoryBonusHeal => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.SurvivalVictoryBonusHeal);
 
     [JsonIgnore]
-    public decimal EarlyThreeTurnsPlayerAttackBonus => ActiveDefinitions.Sum(d => d.Effects.EarlyThreeTurnsPlayerAttackBonus);
+    public decimal EarlyThreeTurnsPlayerAttackBonus => AbyssModeActive ? 0m : ActiveDefinitions.Sum(d => d.Effects.EarlyThreeTurnsPlayerAttackBonus);
 
     [JsonIgnore]
-    public int PlayerCombatStartBonusBlock => ActiveDefinitions.Sum(d => d.Effects.PlayerCombatStartBonusBlock);
+    public int PlayerCombatStartBonusBlock => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.PlayerCombatStartBonusBlock);
 
     [JsonIgnore]
-    public int PlayerFirstTurnBonusDraw => ActiveDefinitions.Sum(d => d.Effects.PlayerFirstTurnBonusDraw);
+    public int PlayerFirstTurnBonusDraw => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.PlayerFirstTurnBonusDraw);
 
     [JsonIgnore]
-    public int PlayerFirstTurnBonusEnergy => ActiveDefinitions.Sum(d => d.Effects.PlayerFirstTurnBonusEnergy);
+    public int PlayerFirstTurnBonusEnergy => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.PlayerFirstTurnBonusEnergy);
 
     [JsonIgnore]
-    public int PlayerSecondTurnBonusDraw => ActiveDefinitions.Sum(d => d.Effects.PlayerSecondTurnBonusDraw);
+    public int PlayerSecondTurnBonusDraw => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.PlayerSecondTurnBonusDraw);
 
     [JsonIgnore]
-    public int PlayerSecondTurnBonusEnergy => ActiveDefinitions.Sum(d => d.Effects.PlayerSecondTurnBonusEnergy);
+    public int PlayerSecondTurnBonusEnergy => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.PlayerSecondTurnBonusEnergy);
 
     [JsonIgnore]
-    public int PlayerTurnStartBonusBlock => ActiveDefinitions.Sum(d => d.Effects.PlayerTurnStartBonusBlock);
+    public int PlayerTurnStartBonusBlock => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.PlayerTurnStartBonusBlock);
 
     [JsonIgnore]
-    public int ShuffleBonusDraw => ActiveDefinitions.Sum(d => d.Effects.ShuffleBonusDraw);
+    public int ShuffleBonusDraw => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.ShuffleBonusDraw);
 
     [JsonIgnore]
-    public int ShuffleBonusEnergy => ActiveDefinitions.Sum(d => d.Effects.ShuffleBonusEnergy);
+    public int ShuffleBonusEnergy => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.ShuffleBonusEnergy);
 
     [JsonIgnore]
-    public int EnemyBlockBrokenRewardBlock => ActiveDefinitions.Sum(d => d.Effects.EnemyBlockBrokenRewardBlock);
+    public int EnemyBlockBrokenRewardBlock => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.EnemyBlockBrokenRewardBlock);
 
     [JsonIgnore]
-    public int EnemyBlockBrokenRewardEnergy => ActiveDefinitions.Sum(d => d.Effects.EnemyBlockBrokenRewardEnergy);
+    public int EnemyBlockBrokenRewardEnergy => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.EnemyBlockBrokenRewardEnergy);
 
     [JsonIgnore]
-    public int FocusHuntTargetBonusEnergy => ActiveDefinitions.Sum(d => d.Effects.FocusHuntTargetBonusEnergy);
+    public int FocusHuntTargetBonusEnergy => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.FocusHuntTargetBonusEnergy);
 
     [JsonIgnore]
-    public int FocusHuntTargetBonusDraw => ActiveDefinitions.Sum(d => d.Effects.FocusHuntTargetBonusDraw);
+    public int FocusHuntTargetBonusDraw => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.FocusHuntTargetBonusDraw);
 
     public void CopyFrom(ContractRunState other)
     {
@@ -1788,6 +2016,16 @@ public sealed class ContractRunState
         PendingOfferTierIndices = new Dictionary<string, int>(other.PendingOfferTierIndices, StringComparer.Ordinal);
         PendingVotes = new Dictionary<string, string>(other.PendingVotes, StringComparer.Ordinal);
         SupportFundingGoldGranted = other.SupportFundingGoldGranted;
+        NormalCombatWins = other.NormalCombatWins;
+        EliteCombatWins = other.EliteCombatWins;
+        BossCombatWins = other.BossCombatWins;
+        AbyssModeActive = other.AbyssModeActive;
+        AbyssFinalBossTriggered = other.AbyssFinalBossTriggered;
+        AbyssFinalBossInProgress = other.AbyssFinalBossInProgress;
+        AbyssFinalBossCompleted = other.AbyssFinalBossCompleted;
+        AbyssBonusApexTagId = other.AbyssBonusApexTagId;
+        AbyssBonusBossId = other.AbyssBonusBossId;
+        BonusCollectiblePicks = other.BonusCollectiblePicks;
 
         PlayerCollectibles = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach ((string k, List<string> v) in other.PlayerCollectibles)
@@ -1807,7 +2045,8 @@ public sealed record ContractScoreBreakdown(
     decimal VictoryMultiplier,
     int FinalScore,
     string Grade,
-    bool IsSupportMode = false);
+    bool IsSupportMode = false,
+    decimal AbyssBonusMultiplier = 1.0m);
 
 public static class ContractScoring
 {
@@ -1825,6 +2064,8 @@ public static class ContractScoring
             (difficultyConfig.HpBonusBp + difficultyConfig.AttackBonusBp + difficultyConfig.BlockBonusBp) / 100m;
         decimal actDiffMult = 1m + (totalInitialBonusPercent * 0.005m);
         decimal victoryMult = isVictory ? 1.5m : 1.0m;
+        bool isAbyss = difficultyConfig.AbyssModeEnabled || contractState.AbyssModeActive;
+        decimal abyssMult = isAbyss ? 1.25m : 1.0m;
 
         // 比照方舟原作：啟用任一 0 分支援合約（協同戰術）時，結算分數歸零並標記為支援模式
         if (difficultyConfig.HasAnySupportContract)
@@ -1837,10 +2078,11 @@ public static class ContractScoring
                 victoryMult,
                 FinalScore: 0,
                 Grade: "支援",
-                IsSupportMode: true);
+                IsSupportMode: true,
+                AbyssBonusMultiplier: 1.0m);
         }
 
-        decimal rawTotal = (baseScore + floorScore) * actDiffMult * victoryMult;
+        decimal rawTotal = (baseScore + floorScore) * actDiffMult * victoryMult * abyssMult;
         int finalScore = (int)DifficultyMath.RoundAwayFromZero(rawTotal);
 
         string grade = finalScore switch
@@ -1862,6 +2104,7 @@ public static class ContractScoring
             victoryMult,
             finalScore,
             grade,
-            IsSupportMode: false);
+            IsSupportMode: false,
+            AbyssBonusMultiplier: abyssMult);
     }
 }

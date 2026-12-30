@@ -61,11 +61,21 @@ public sealed class DifficultyRunConfig
     /// <summary>開局後鎖定，避免中途意外修改。</summary>
     public bool Locked { get; set; }
 
+    /// <summary>
+    /// 絕境協議（A10+ 終極試煉模式）：
+    /// 1. 強制鎖定進階 10（A10）並禁用 0 分支援合約；
+    /// 2. 取消所有一般詞條的雙面刃正收益（保留終極協議簽署補償與集成戰略藏品）；
+    /// 3. 第 3 幕雙重 Boss 擊破後，透過轉盤隨機強制追加 1 個未簽終極協議（可突破上限 2）與第 3 隻隨機 Boss，
+    ///    開戰前提供全體回復 50% 最大生命＋額外 1 次收藏品三選一！
+    /// </summary>
+    public bool AbyssModeEnabled { get; set; }
+
     [JsonIgnore]
-    public bool HasAnySupportContract => EnabledSupportIds is { Count: > 0 };
+    public bool HasAnySupportContract => !AbyssModeEnabled && EnabledSupportIds is { Count: > 0 };
 
     [JsonIgnore]
     public bool HasAnyActiveRule =>
+        AbyssModeEnabled ||
         HpBonusBp > 0 ||
         AttackBonusBp > 0 ||
         BlockBonusBp > 0 ||
@@ -95,10 +105,17 @@ public sealed class DifficultyRunConfig
         AttackMaxSingleHitDamage = ClampSingleHitCap(AttackMaxSingleHitDamage);
         ContractIntervalFloors = ClampContractInterval(ContractIntervalFloors);
 
-        EnabledSupportIds = (EnabledSupportIds ?? [])
-            .Where(id => !string.IsNullOrWhiteSpace(id) && SupportContractCatalog.TryGet(id, out _))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+        EnabledSupportIds = AbyssModeEnabled
+            ? []
+            : (EnabledSupportIds ?? [])
+                .Where(id => !string.IsNullOrWhiteSpace(id) && SupportContractCatalog.TryGet(id, out _))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+
+        if (AbyssModeEnabled && ContractIntervalFloors <= 0)
+        {
+            ContractIntervalFloors = DefaultContractIntervalFloors;
+        }
     }
 
     public DifficultyRunConfig Clone()
@@ -114,7 +131,8 @@ public sealed class DifficultyRunConfig
             AttackMaxSingleHitDamage = AttackMaxSingleHitDamage,
             ContractIntervalFloors = ContractIntervalFloors,
             EnabledSupportIds = [.. EnabledSupportIds],
-            Locked = Locked
+            Locked = Locked,
+            AbyssModeEnabled = AbyssModeEnabled
         };
     }
 
@@ -173,6 +191,7 @@ public sealed class DifficultyDefaults
     public int AttackMaxSingleHitDamage { get; set; }
     public int ContractIntervalFloors { get; set; } = DifficultyRunConfig.DefaultContractIntervalFloors;
     public List<string> EnabledSupportIds { get; set; } = [];
+    public bool AbyssModeEnabled { get; set; }
 
     public void Normalize()
     {
@@ -182,10 +201,16 @@ public sealed class DifficultyDefaults
         AttackMaxMultiplierBp = DifficultyRunConfig.ClampAttackCapBp(AttackMaxMultiplierBp);
         AttackMaxSingleHitDamage = DifficultyRunConfig.ClampSingleHitCap(AttackMaxSingleHitDamage);
         ContractIntervalFloors = DifficultyRunConfig.ClampContractInterval(ContractIntervalFloors);
-        EnabledSupportIds = (EnabledSupportIds ?? [])
-            .Where(id => !string.IsNullOrWhiteSpace(id) && SupportContractCatalog.TryGet(id, out _))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+        EnabledSupportIds = AbyssModeEnabled
+            ? []
+            : (EnabledSupportIds ?? [])
+                .Where(id => !string.IsNullOrWhiteSpace(id) && SupportContractCatalog.TryGet(id, out _))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+        if (AbyssModeEnabled && ContractIntervalFloors <= 0)
+        {
+            ContractIntervalFloors = DifficultyRunConfig.DefaultContractIntervalFloors;
+        }
     }
 
     public DifficultyRunConfig ToRunConfig()
@@ -194,7 +219,7 @@ public sealed class DifficultyDefaults
         return new DifficultyRunConfig
         {
             SchemaVersion = 2,
-            PresetId = "custom",
+            PresetId = AbyssModeEnabled ? "abyss_a10" : "custom",
             HpBonusBp = HpBonusBp,
             AttackBonusBp = AttackBonusBp,
             BlockBonusBp = BlockBonusBp,
@@ -202,7 +227,8 @@ public sealed class DifficultyDefaults
             AttackMaxSingleHitDamage = AttackMaxSingleHitDamage,
             ContractIntervalFloors = ContractIntervalFloors,
             EnabledSupportIds = [.. EnabledSupportIds],
-            Locked = false
+            Locked = false,
+            AbyssModeEnabled = AbyssModeEnabled
         };
     }
 
@@ -214,10 +240,13 @@ public sealed class DifficultyDefaults
         AttackMaxMultiplierBp = DifficultyRunConfig.ClampAttackCapBp(config.AttackMaxMultiplierBp);
         AttackMaxSingleHitDamage = DifficultyRunConfig.ClampSingleHitCap(config.AttackMaxSingleHitDamage);
         ContractIntervalFloors = DifficultyRunConfig.ClampContractInterval(config.ContractIntervalFloors);
-        EnabledSupportIds = (config.EnabledSupportIds ?? [])
-            .Where(id => !string.IsNullOrWhiteSpace(id) && SupportContractCatalog.TryGet(id, out _))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+        AbyssModeEnabled = config.AbyssModeEnabled;
+        EnabledSupportIds = AbyssModeEnabled
+            ? []
+            : (config.EnabledSupportIds ?? [])
+                .Where(id => !string.IsNullOrWhiteSpace(id) && SupportContractCatalog.TryGet(id, out _))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
     }
 }
 

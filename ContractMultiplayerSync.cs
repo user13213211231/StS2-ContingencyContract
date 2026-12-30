@@ -1,6 +1,9 @@
 using System.Text;
 using System.Text.Json;
 using Godot;
+using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Runs;
 using STS2RitsuLib.Networking.Sidecar;
@@ -8,7 +11,9 @@ using STS2RitsuLib.Networking.Sidecar;
 namespace ActDifficultyScaler;
 
 internal sealed record CollectiblePickMessage(ulong PlayerNetId, string CollectibleId, int PickIndex);
+internal sealed record CollectibleCardUpgradeMessage(ulong PlayerNetId, int DeckIndex, string CardId);
 internal sealed record ContractVoteMessage(ulong PlayerNetId, int Milestone, string ChoiceKey);
+internal sealed record AbyssBossSyncMessage(ulong PlayerNetId, string Action, string BossId, string ApexTagId);
 
 /// <summary>
 /// 透過 RitsuLib Sidecar 類型化訊息通道：
@@ -42,9 +47,27 @@ internal static class ContractMultiplayerSync
         Delivery: RitsuLibSidecarDeliverySemantics.StableSync,
         Required: false);
 
+    private static readonly RitsuLibSidecarMessageDescriptor<CollectibleCardUpgradeMessage> CollectibleUpgradeDescriptor = new(
+        ModuleId: Entry.ModId,
+        MessageKey: "collectible_upgrade_sync",
+        Serialize: static msg => Encoding.UTF8.GetBytes(JsonSerializer.Serialize(msg)),
+        Deserialize: static bytes => JsonSerializer.Deserialize<CollectibleCardUpgradeMessage>(Encoding.UTF8.GetString(bytes)) ?? new CollectibleCardUpgradeMessage(0, -1, string.Empty),
+        Delivery: RitsuLibSidecarDeliverySemantics.StableSync,
+        Required: false);
+
+    private static readonly RitsuLibSidecarMessageDescriptor<AbyssBossSyncMessage> AbyssBossDescriptor = new(
+        ModuleId: Entry.ModId,
+        MessageKey: "abyss_boss_sync",
+        Serialize: static msg => Encoding.UTF8.GetBytes(JsonSerializer.Serialize(msg)),
+        Deserialize: static bytes => JsonSerializer.Deserialize<AbyssBossSyncMessage>(Encoding.UTF8.GetString(bytes)) ?? new AbyssBossSyncMessage(0, string.Empty, string.Empty, string.Empty),
+        Delivery: RitsuLibSidecarDeliverySemantics.StableSync,
+        Required: false);
+
     private static IDisposable? _stateSubscription;
     private static IDisposable? _pickSubscription;
     private static IDisposable? _voteSubscription;
+    private static IDisposable? _upgradeSubscription;
+    private static IDisposable? _abyssSubscription;
 
     public static void Register()
     {
@@ -64,6 +87,18 @@ internal static class ContractMultiplayerSync
         {
             RitsuLibSidecarTypedMessageRegistry.Register(ContractVoteDescriptor);
             _voteSubscription = RitsuLibSidecarTypedMessageRegistry.Subscribe(ContractVoteDescriptor, OnContractVoteReceived);
+        }
+
+        if (_upgradeSubscription == null)
+        {
+            RitsuLibSidecarTypedMessageRegistry.Register(CollectibleUpgradeDescriptor);
+            _upgradeSubscription = RitsuLibSidecarTypedMessageRegistry.Subscribe(CollectibleUpgradeDescriptor, OnCollectibleUpgradeReceived);
+        }
+
+        if (_abyssSubscription == null)
+        {
+            RitsuLibSidecarTypedMessageRegistry.Register(AbyssBossDescriptor);
+            _abyssSubscription = RitsuLibSidecarTypedMessageRegistry.Subscribe(AbyssBossDescriptor, OnAbyssBossSyncReceived);
         }
     }
 
@@ -134,6 +169,135 @@ internal static class ContractMultiplayerSync
                 Entry.Logger.Warn($"[{Entry.ModId}] Failed to send collectible pick to host: {ex.Message}");
             }
         }
+    }
+
+    public static void SyncChosenCardUpgrade(RunState runState, ulong playerNetId, int deckIndex, string cardId)
+    {
+        INetGameService? netService = RunManager.Instance?.NetService;
+        if (netService == null)
+        {
+            return;
+        }
+
+        var payload = new CollectibleCardUpgradeMessage(playerNetId, deckIndex, cardId);
+        try
+        {
+            if (netService.Type == NetGameType.Host)
+            {
+                RitsuLibSidecarTypedMessageRegistry.Broadcast(netService, CollectibleUpgradeDescriptor, payload);
+            }
+            else if (netService.Type == NetGameType.Client)
+            {
+                RitsuLibSidecarTypedMessageRegistry.SendToHost(netService, CollectibleUpgradeDescriptor, payload);
+            }
+        }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] Failed to sync chosen card upgrade: {ex.Message}");
+        }
+    }
+
+    private static void OnCollectibleUpgradeReceived(RitsuLibSidecarTypedDispatchContext<CollectibleCardUpgradeMessage> context)
+    {
+        if (context.Message == null || string.IsNullOrWhiteSpace(context.Message.CardId))
+        {
+            return;
+        }
+
+        CollectibleCardUpgradeMessage msg = context.Message;
+        bool isHostIngest = context.IsHostIngest;
+        Callable.From(() => ApplyChosenCardUpgrade(msg, isHostIngest)).CallDeferred();
+    }
+
+    private static void ApplyChosenCardUpgrade(CollectibleCardUpgradeMessage msg, bool isHostIngest)
+    {
+        try
+        {
+            RunState? runState = RunManager.Instance?.DebugOnlyGetState();
+            if (runState == null)
+            {
+                return;
+            }
+
+            ulong localNetId = CollectibleSelectionOverlay.ResolveLocalPlayerNetId(runState);
+            if (msg.PlayerNetId != localNetId)
+            {
+                Player? targetPlayer = runState.Players.FirstOrDefault(p => p.NetId == msg.PlayerNetId);
+                if (targetPlayer != null)
+                {
+                    IReadOnlyList<CardModel> cards = targetPlayer.Deck.Cards;
+                    CardModel? match = null;
+                    if (msg.DeckIndex >= 0 && msg.DeckIndex < cards.Count &&
+                        cards[msg.DeckIndex].IsUpgradable &&
+                        string.Equals(cards[msg.DeckIndex].Id.ToString(), msg.CardId, StringComparison.Ordinal))
+                    {
+                        match = cards[msg.DeckIndex];
+                    }
+                    else
+                    {
+                        match = cards.FirstOrDefault(c => c.IsUpgradable && string.Equals(c.Id.ToString(), msg.CardId, StringComparison.Ordinal));
+                    }
+
+                    if (match != null)
+                    {
+                        CardCmd.Upgrade(match);
+                        Entry.Logger.Info($"[{Entry.ModId}] Synced chosen card upgrade '{msg.CardId}' for player {msg.PlayerNetId}.");
+                    }
+                }
+            }
+
+            // 若由房主收到隊友的選牌升級訊息，轉發給其餘所有隊友確保整隊牌庫完全一致
+            if (isHostIngest && Entry.IsAuthoritativeHost())
+            {
+                INetGameService? netService = RunManager.Instance?.NetService;
+                if (netService != null && netService.Type == NetGameType.Host)
+                {
+                    RitsuLibSidecarTypedMessageRegistry.Broadcast(netService, CollectibleUpgradeDescriptor, msg);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] Failed applying synced card upgrade: {ex.Message}");
+        }
+    }
+
+    public static void SendAbyssBossSync(ulong playerNetId, string action, string bossId, string apexTagId)
+    {
+        INetGameService? netService = RunManager.Instance?.NetService;
+        if (netService == null)
+        {
+            return;
+        }
+
+        var payload = new AbyssBossSyncMessage(playerNetId, action, bossId, apexTagId);
+        try
+        {
+            if (netService.Type == NetGameType.Host)
+            {
+                RitsuLibSidecarTypedMessageRegistry.Broadcast(netService, AbyssBossDescriptor, payload);
+            }
+            else if (netService.Type == NetGameType.Client)
+            {
+                RitsuLibSidecarTypedMessageRegistry.SendToHost(netService, AbyssBossDescriptor, payload);
+            }
+        }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] Failed to send abyss boss sync '{action}': {ex.Message}");
+        }
+    }
+
+    private static void OnAbyssBossSyncReceived(RitsuLibSidecarTypedDispatchContext<AbyssBossSyncMessage> context)
+    {
+        if (context.Message == null || string.IsNullOrWhiteSpace(context.Message.Action))
+        {
+            return;
+        }
+
+        AbyssBossSyncMessage msg = context.Message;
+        bool isHostIngest = context.IsHostIngest;
+        Callable.From(() => AbyssProtocolRouletteOverlay.OnMultiplayerSyncReceived(msg, isHostIngest)).CallDeferred();
     }
 
     private static void OnContractVoteReceived(RitsuLibSidecarTypedDispatchContext<ContractVoteMessage> context)

@@ -16,7 +16,7 @@ namespace ActDifficultyScaler;
 public static class Entry
 {
     public const string ModId = "ActDifficultyScaler";
-    public const string Version = "0.14.0";
+    public const string Version = "0.15.0";
     public const string RunConfigKey = "act_difficulty_config";
     public const string ContractStateKey = "act_contract_state";
     public const string DefaultsKey = "defaults";
@@ -94,6 +94,13 @@ public static class Entry
                 contentRegistry.RegisterPower<ShreddingBladePower>();
                 contentRegistry.RegisterPower<ChillPower>();
                 contentRegistry.RegisterPower<FrozenPower>();
+                contentRegistry.RegisterPower<PatriotMarchPower>();
+                contentRegistry.RegisterPower<SarkazSentinelPower>();
+                contentRegistry.RegisterPower<NecrosisImpairmentPower>();
+                contentRegistry.RegisterPower<VolatileSlugPower>();
+                contentRegistry.RegisterPower<BladeDancePower>();
+                contentRegistry.RegisterPower<MechaLockdownPower>();
+                contentRegistry.RegisterPower<MechaOverloadPower>();
                 contentRegistry.RegisterCard<StatusCardPool, RuggedTerrainCard>();
                 CollectibleRelicRegistry.RegisterAll(contentRegistry);
             }
@@ -106,12 +113,22 @@ public static class Entry
                 ContractSelectionOverlay.CloseActive();
                 CollectibleSelectionOverlay.CloseActive();
                 PlayerStatsOverlay.CloseActive();
+                AbyssProtocolRouletteOverlay.CloseActive();
                 DifficultyHudPanel.ResetRecentChanges();
 
                 if (TryGetRunConfig(evt.RunState, out DifficultyRunConfig config))
                 {
+                    if (config.AbyssModeEnabled && evt.RunState is RunState concreteStart)
+                    {
+                        ContractState.Modify(concreteStart, s =>
+                        {
+                            s.Normalize();
+                            s.AbyssModeActive = true;
+                        });
+                    }
+
                     Logger.Info(
-                        $"[{ModId}] RunStarted mp={evt.IsMultiplayer} host={IsAuthoritativeHost()} " +
+                        $"[{ModId}] RunStarted mp={evt.IsMultiplayer} host={IsAuthoritativeHost()} abyss={config.AbyssModeEnabled} " +
                         $"hp=+{DifficultyRunConfig.FormatPercentNumber(config.HpBonusBp)}% " +
                         $"atk=+{DifficultyRunConfig.FormatPercentNumber(config.AttackBonusBp)}% " +
                         $"blk=+{DifficultyRunConfig.FormatPercentNumber(config.BlockBonusBp)}% " +
@@ -125,6 +142,7 @@ public static class Entry
                 ContractSelectionOverlay.CloseActive();
                 CollectibleSelectionOverlay.CloseActive();
                 PlayerStatsOverlay.CloseActive();
+                AbyssProtocolRouletteOverlay.CloseActive();
                 DifficultyHudPanel.ResetRecentChanges();
 
                 if (IsAuthoritativeHost() && TryGetContractState(evt.RunState, out ContractRunState? contracts) && contracts != null)
@@ -145,6 +163,7 @@ public static class Entry
                 CollectibleSelectionOverlay.CloseActive();
                 ContractCodexOverlay.CloseActive();
                 PlayerStatsOverlay.CloseActive();
+                AbyssProtocolRouletteOverlay.CloseActive();
             }, true);
 
             RitsuLibFramework.SubscribeLifecycle<MapGeneratedEvent>(_ =>
@@ -197,6 +216,16 @@ public static class Entry
         }
 
         return true;
+    }
+
+    public static bool IsLobbyAbyssModeEnabled()
+    {
+        if (DifficultyPanel.TryGetActiveLobbyConfig(out DifficultyRunConfig? cfg) && cfg != null)
+        {
+            return cfg.AbyssModeEnabled;
+        }
+
+        return false;
     }
 
     public static DifficultyDefaults GetDefaults()

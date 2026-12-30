@@ -391,10 +391,17 @@ public static class CollectibleSelectionOverlay
             added = state.TryRecordPlayerCollectible(localNetId, collectibleId);
         });
 
+        bool deferReopenForUpgrade = false;
         if (added && CollectibleCatalog.TryGet(collectibleId, out CollectibleDefinition def))
         {
             CollectibleRelicRegistry.EnsureObtainedForPlayerFireAndForget(runState, localNetId, collectibleId);
-            CollectibleRewardExecutor.GrantImmediateForPlayerFireAndForget(runState, localNetId, def, pickIndex);
+            deferReopenForUpgrade = def.ImmediateReward is { ChooseUpgrades: > 0 };
+            CollectibleRewardExecutor.GrantImmediateForPlayerFireAndForget(
+                runState,
+                localNetId,
+                def,
+                pickIndex,
+                onCompleted: deferReopenForUpgrade ? () => CheckAndOpenForLocalPlayer(runState) : null);
         }
 
         ContractMultiplayerSync.SyncCollectiblePick(runState, localNetId, collectibleId, pickIndex);
@@ -402,7 +409,10 @@ public static class CollectibleSelectionOverlay
 
         Entry.Logger.Info($"[{Entry.ModId}] Player {localNetId} picked collectible '{collectibleId}' (pick #{pickIndex}).");
 
-        // 若還有剩餘未領取次數，自動連續開啟下一輪三選一
-        CheckAndOpenForLocalPlayer(runState);
+        // 若無須等待自選升級畫面，且還有剩餘未領取次數，自動連續開啟下一輪三選一
+        if (!deferReopenForUpgrade)
+        {
+            CheckAndOpenForLocalPlayer(runState);
+        }
     }
 }

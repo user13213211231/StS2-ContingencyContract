@@ -17,15 +17,17 @@ public sealed record ContractSignupReward
     public decimal HealPercent { get; init; }
     public int MaxHpBonus { get; init; }
     public int RandomUpgrades { get; init; }
+    public int ChooseUpgrades { get; init; }
     public int RandomRelics { get; init; }
 
     public bool HasAnyReward =>
-        Gold > 0 || HealPercent > 0m || MaxHpBonus > 0 || RandomUpgrades > 0 || RandomRelics > 0;
+        Gold > 0 || HealPercent > 0m || MaxHpBonus > 0 || RandomUpgrades > 0 || ChooseUpgrades > 0 || RandomRelics > 0;
 
     public string FormatSummary()
     {
         var parts = new List<string>();
         if (RandomRelics > 0) parts.Add($"隨機遺物 ×{RandomRelics}");
+        if (ChooseUpgrades > 0) parts.Add($"選擇升級 {ChooseUpgrades} 張牌");
         if (RandomUpgrades > 0) parts.Add($"隨機升級 {RandomUpgrades} 張牌");
         if (MaxHpBonus > 0) parts.Add($"最大生命 +{MaxHpBonus}");
         if (Gold > 0) parts.Add($"金幣 +{Gold}");

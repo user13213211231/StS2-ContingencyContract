@@ -6,13 +6,17 @@ using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Commands.Builders;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Powers;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Powers;
 using MegaCrit.Sts2.Core.MonsterMoves.Intents;
+using MegaCrit.Sts2.Core.MonsterMoves.MonsterMoveStateMachine;
+using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Combat;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.ValueProps;
 using STS2RitsuLib.Localization;
@@ -21,6 +25,20 @@ using STS2RitsuLib.Scaffolding.Content.Patches;
 using STS2RitsuLib.Utils;
 
 namespace ActDifficultyScaler;
+
+internal static class CustomPowerHelpers
+{
+    public static bool IsAbyssModeActive(IRunState? runState)
+    {
+        if (runState == null) return false;
+        if (Entry.TryGetContractState(runState, out ContractRunState? contracts) && contracts is { AbyssModeActive: true })
+        {
+            return true;
+        }
+
+        return Entry.TryGetRunConfig(runState, out DifficultyRunConfig config) && config.AbyssModeEnabled;
+    }
+}
 
 /// <summary>
 /// 載入並快取本模組 assets/ 資料夾的 PNG 貼圖，無須每次透過 Godot 打包 .pck。
@@ -139,6 +157,13 @@ internal static class TacticalAssetLoader
             ShreddingBladePower => LoadTexture("power_shredding.png"),
             ChillPower => LoadTexture("power_chill.png"),
             FrozenPower => LoadTexture("power_frozen.png"),
+            PatriotMarchPower => LoadTexture("power_patriot.png"),
+            SarkazSentinelPower => LoadTexture("power_sentinel.png"),
+            NecrosisImpairmentPower => LoadTexture("power_necrosis.png"),
+            VolatileSlugPower => LoadTexture("power_volatile.png"),
+            BladeDancePower => LoadCollectibleTexture("blade_dance"),
+            MechaLockdownPower => LoadTexture("power_mecha_overload.png"),
+            MechaOverloadPower => LoadTexture("power_mecha_overload.png"),
             _ => null
         };
 
@@ -159,8 +184,70 @@ internal static class TacticalAssetLoader
 }
 
 /// <summary>
+/// 追蹤正在執行或預覽中的「連擊過載」多段攻擊，確保多段攻擊的單段傷害正確套用 70% 平衡縮放（單段攻擊不受影響）。
+/// </summary>
+internal static class MultiHitOverloadTracker
+{
+    public const decimal MultiHitDamageMultiplier = 0.70m;
+    private static readonly HashSet<AttackCommand> OverloadedCommands = new(ReferenceEqualityComparer.Instance);
+    private static readonly Stack<AttackCommand> ActiveCommands = new();
+    private static readonly Stack<Creature> PreviewingAttackers = new();
+
+    public static void MarkOverloaded(AttackCommand cmd) => OverloadedCommands.Add(cmd);
+
+    public static void PushCommand(AttackCommand cmd) => ActiveCommands.Push(cmd);
+
+    public static void PopCommand(AttackCommand cmd)
+    {
+        if (ActiveCommands.Count > 0 && ReferenceEquals(ActiveCommands.Peek(), cmd))
+        {
+            ActiveCommands.Pop();
+        }
+
+        OverloadedCommands.Remove(cmd);
+    }
+
+    public static void PushPreview(Creature attacker) => PreviewingAttackers.Push(attacker);
+
+    public static void PopPreview(Creature attacker)
+    {
+        if (PreviewingAttackers.Count > 0 && ReferenceEquals(PreviewingAttackers.Peek(), attacker))
+        {
+            PreviewingAttackers.Pop();
+        }
+    }
+
+    public static bool IsOverloadedMultiHitFor(Creature? dealer)
+    {
+        if (dealer == null) return false;
+        if (PreviewingAttackers.Count > 0 && ReferenceEquals(PreviewingAttackers.Peek(), dealer))
+        {
+            return true;
+        }
+
+        if (ActiveCommands.Count > 0)
+        {
+            AttackCommand top = ActiveCommands.Peek();
+            if (ReferenceEquals(top.Attacker, dealer) && OverloadedCommands.Contains(top))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static void Clear()
+    {
+        OverloadedCommands.Clear();
+        ActiveCommands.Clear();
+        PreviewingAttackers.Clear();
+    }
+}
+
+/// <summary>
 /// 自訂狀態 1：連擊過載（敵我皆可套用）
-/// 凡是具有多段攻擊（原始段數 >= 2）的技能或卡牌，段數額外 +層數。
+/// 凡是具有多段攻擊（原始段數 >= 2）的技能或卡牌，段數額外 +層數，且單段傷害調整為原本的 70%（例：11×2 → 8×4）。
 /// </summary>
 public sealed class MultiHitOverloadPower : ModPowerTemplate
 {
@@ -184,10 +271,34 @@ public sealed class MultiHitOverloadPower : ModPowerTemplate
     {
         if (attack.Attacker == Owner && hitCount > 1 && Amount > 0)
         {
+            MultiHitOverloadTracker.MarkOverloaded(attack);
             return hitCount + Amount;
         }
 
         return hitCount;
+    }
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (dealer != Owner || Amount <= 0 || amount <= 0m)
+        {
+            return 1m;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        {
+            return 1m;
+        }
+
+        return MultiHitOverloadTracker.IsOverloadedMultiHitFor(Owner)
+            ? MultiHitOverloadTracker.MultiHitDamageMultiplier
+            : 1m;
     }
 }
 
@@ -430,18 +541,38 @@ public sealed class FireAndSteelPower : ModPowerTemplate
 
     public override bool ShouldDieLate(Creature creature)
     {
-        if (creature != Owner || _reviveUsed)
+        if (creature != Owner)
         {
             return true;
         }
 
-        // 首次致命傷觸發「重生無敵」鎖血！
-        return false;
+        // 首次致命傷或重生無敵持續期間（含回合結束傷害）皆不可死亡！
+        if (!_reviveUsed || _reviveInvulnerable)
+        {
+            return false;
+        }
+
+        return true;
     }
 
     public override async Task AfterPreventingDeath(Creature creature)
     {
-        if (creature != Owner || Owner == null || _reviveUsed)
+        if (creature != Owner || Owner == null)
+        {
+            return;
+        }
+
+        if (_reviveInvulnerable)
+        {
+            if (Owner.CurrentHp < 1)
+            {
+                Owner.SetCurrentHpInternal(1m);
+            }
+
+            return;
+        }
+
+        if (_reviveUsed)
         {
             return;
         }
@@ -477,15 +608,15 @@ public sealed class FireAndSteelPower : ModPowerTemplate
             return 1m;
         }
 
-        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
-        {
-            return 1m;
-        }
-
-        // 重生無敵期間：免疫所有攻擊傷害直到玩家下回合開始
+        // 重生無敵期間：免疫「所有」類型傷害（含攻擊、毒、電球、能力、回合結束與無法格擋傷害）直到玩家下回合開始！
         if (_reviveInvulnerable)
         {
             return 0m;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        {
+            return 1m;
         }
 
         if (!IsBelowHalfHp)
@@ -495,6 +626,38 @@ public sealed class FireAndSteelPower : ModPowerTemplate
 
         decimal clampedReduction = Math.Clamp(Amount, 0, 90);
         return (100m - clampedReduction) / 100m;
+    }
+
+    public override decimal ModifyHpLostBeforeOsty(
+        Creature target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        DamagePreviewTiming timing)
+    {
+        if (target == Owner && _reviveInvulnerable)
+        {
+            return 0m;
+        }
+
+        return amount;
+    }
+
+    public override decimal ModifyHpLostAfterOsty(
+        Creature target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        DamagePreviewTiming timing)
+    {
+        if (target == Owner && _reviveInvulnerable)
+        {
+            return 0m;
+        }
+
+        return amount;
     }
 
     public override async Task AfterDamageReceived(
@@ -1145,7 +1308,10 @@ public sealed class ZizaiShieldPower : ModPowerTemplate
         _shieldBrokenThisTurn = true;
         Flash();
 
-        await PowerCmd.Apply<VulnerablePower>(choiceContext, Owner, 2, breaker, null);
+        if (!CustomPowerHelpers.IsAbyssModeActive(Owner.CombatState?.RunState))
+        {
+            await PowerCmd.Apply<VulnerablePower>(choiceContext, Owner, 2, breaker, null);
+        }
     }
 }
 
@@ -1522,7 +1688,7 @@ public sealed class DeflectionFieldPower : ModPowerTemplate
         if (next == 0)
         {
             Flash();
-            if (Owner.IsAlive && Owner.Side == CombatSide.Enemy)
+            if (Owner.IsAlive && Owner.Side == CombatSide.Enemy && !CustomPowerHelpers.IsAbyssModeActive(Owner.CombatState?.RunState))
             {
                 await CreatureCmd.Stun(Owner);
             }
@@ -1604,7 +1770,7 @@ public sealed class HeraldLeaderPower : ModPowerTemplate
         if (combatState == null) return;
 
         var otherEnemies = combatState.HittableEnemies.Where(e => e != Owner && e.IsAlive).ToList();
-        if (otherEnemies.Count > 0)
+        if (otherEnemies.Count > 0 && !CustomPowerHelpers.IsAbyssModeActive(combatState.RunState))
         {
             await PowerCmd.Apply<WeakPower>(choiceContext, otherEnemies, 2, null, null);
         }
@@ -1682,7 +1848,7 @@ public sealed class RhineEngineerPower : ModPowerTemplate
         }
 
         ICombatState? combatState = Owner.CombatState;
-        if (combatState == null) return;
+        if (combatState == null || CustomPowerHelpers.IsAbyssModeActive(combatState.RunState)) return;
 
         decimal healReward = Amount >= 14 ? 6m : 4m;
         foreach (Creature p in combatState.PlayerCreatures.Where(c => c.IsAlive && c.Player != null))
@@ -1731,7 +1897,8 @@ public sealed class RapidHealingPower : ModPowerTemplate
         CardModel? cardSource,
         CardPlay? cardPlay)
     {
-        if (target == Owner && IsSuppressedByDebuffs && props.HasFlag(ValueProp.Move) && !props.HasFlag(ValueProp.Unblockable))
+        if (target == Owner && IsSuppressedByDebuffs && props.HasFlag(ValueProp.Move) && !props.HasFlag(ValueProp.Unblockable) &&
+            !CustomPowerHelpers.IsAbyssModeActive(Owner?.CombatState?.RunState))
         {
             return 1.10m;
         }
@@ -1822,7 +1989,7 @@ public sealed class PiercingBoltsPower : ModPowerTemplate
             return;
         }
 
-        if (!props.HasFlag(ValueProp.Move) || result.TotalDamage < 15)
+        if (!props.HasFlag(ValueProp.Move) || result.TotalDamage < 15 || CustomPowerHelpers.IsAbyssModeActive(Owner?.CombatState?.RunState))
         {
             return;
         }
@@ -1889,7 +2056,10 @@ public sealed class BattlefieldGhostPower : ModPowerTemplate
         if (cardSource?.TargetType == TargetType.AllEnemies && props.HasFlag(ValueProp.Move))
         {
             await PowerCmd.Remove<BattlefieldGhostPower>(Owner);
-            await PowerCmd.Apply<VulnerablePower>(choiceContext, Owner, 2, dealer, null);
+            if (!CustomPowerHelpers.IsAbyssModeActive(Owner.CombatState?.RunState))
+            {
+                await PowerCmd.Apply<VulnerablePower>(choiceContext, Owner, 2, dealer, null);
+            }
         }
     }
 
@@ -2118,6 +2288,816 @@ public sealed class FrozenPower : ModPowerTemplate
 }
 
 /// <summary>
+/// 自訂狀態 24（終極協議 Lv.3・PRTS 苦難搖籃）：愛國者・行軍姿態（Amount = 當前減傷百分比，初始 75%）
+/// • 行軍姿態：初始擁有 75% 全傷害減免；每次受擊減免 -15%（最低 0%），每回合開始自動回升 +15%（最高 75%）。
+/// • 毀滅姿態：當生命值低於 50% 時立刻永久解除減傷，立刻獲得 +4 力量且攻擊傷害額外 +25%！
+/// </summary>
+public sealed class PatriotMarchPower : ModPowerTemplate
+{
+    private bool _ruinPhase;
+
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+    public override bool AllowNegative => false;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "PATRIOT_MARCH.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "PATRIOT_MARCH.description");
+            loc.Add("Amount", _ruinPhase ? 0 : Amount);
+            loc.Add("Phase", _ruinPhase ? "毀滅姿態（+25% 攻擊）" : $"行軍姿態（減傷 {Amount}%）");
+            return loc;
+        }
+    }
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (Owner == null) return 1m;
+
+        if (!_ruinPhase && target == Owner && Amount > 0 && amount > 0m)
+        {
+            return Math.Max(0.25m, 1m - (Amount / 100m));
+        }
+
+        if (_ruinPhase && dealer == Owner && props.HasFlag(ValueProp.Move) && !props.HasFlag(ValueProp.Unblockable))
+        {
+            return 1.25m;
+        }
+
+        return 1m;
+    }
+
+    public override async Task AfterDamageReceived(
+        PlayerChoiceContext choiceContext,
+        Creature target,
+        DamageResult result,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource)
+    {
+        if (target != Owner || Owner == null || !Owner.IsAlive || _ruinPhase)
+        {
+            return;
+        }
+
+        if (Owner.MaxHp > 0 && Owner.CurrentHp * 2 < Owner.MaxHp)
+        {
+            _ruinPhase = true;
+            SetAmount(25, silent: true);
+            InvokeDisplayAmountChanged();
+            Flash();
+            await PowerCmd.Apply<StrengthPower>(choiceContext, Owner, 4, Owner, null);
+            return;
+        }
+
+        if (result.TotalDamage > 0 || props.HasFlag(ValueProp.Move))
+        {
+            int next = Math.Max(0, Amount - 15);
+            SetAmount(next, silent: true);
+            InvokeDisplayAmountChanged();
+        }
+    }
+
+    public override Task AfterSideTurnStart(
+        CombatSide side,
+        IReadOnlyList<Creature> participants,
+        ICombatState combatState)
+    {
+        if (side == CombatSide.Player && !_ruinPhase && Owner != null && Owner.IsAlive)
+        {
+            int restored = Math.Min(75, Amount + 15);
+            if (restored != Amount)
+            {
+                SetAmount(restored, silent: true);
+                InvokeDisplayAmountChanged();
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// 自訂狀態 25（PRTS 淬火塵霾・可破解機制）：薩卡茲哨兵（Amount = 警報給予全體敵人的力量：2 或 4）
+/// 未受擊前保持靜默；一旦受到傷害且未被當場擊殺，立刻拉響警報（移除自身哨兵狀態）並給予全場存活敵人 +Amount 力量與 6/10 × 玩家人數 護甲！
+/// </summary>
+public sealed class SarkazSentinelPower : ModPowerTemplate
+{
+    private bool _alarmTriggered;
+
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    private int BaseBlock => Amount >= 4 ? 10 : 6;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "SARKAZ_SENTINEL.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            int players = Math.Max(1, Owner?.CombatState?.PlayerCreatures.Count ?? 1);
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "SARKAZ_SENTINEL.description");
+            loc.Add("Amount", Amount);
+            loc.Add("BlockAmount", BaseBlock * players);
+            return loc;
+        }
+    }
+
+    public override async Task AfterDamageReceived(
+        PlayerChoiceContext choiceContext,
+        Creature target,
+        DamageResult result,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource)
+    {
+        if (_alarmTriggered || target != Owner || Owner == null || !Owner.IsAlive)
+        {
+            return;
+        }
+
+        if (result.TotalDamage <= 0 && result.UnblockedDamage <= 0)
+        {
+            return;
+        }
+
+        _alarmTriggered = true;
+        int strGain = Math.Max(1, Amount);
+        int blkBase = BaseBlock;
+        ICombatState? combatState = Owner.CombatState;
+
+        await PowerCmd.Remove(this);
+
+        if (combatState == null) return;
+        var aliveEnemies = combatState.HittableEnemies.Where(e => e.IsAlive).ToList();
+        if (aliveEnemies.Count == 0) return;
+
+        int playerCount = Math.Max(1, combatState.PlayerCreatures.Count);
+        decimal blkGain = blkBase * playerCount;
+        await PowerCmd.Apply<StrengthPower>(choiceContext, aliveEnemies, strGain, Owner, null);
+        foreach (Creature enemy in aliveEnemies)
+        {
+            await CreatureCmd.GainBlock(enemy, blkGain, ValueProp.Unpowered, null, fast: true);
+            await TrySwitchEnemyToAttackIntentAsync(enemy);
+        }
+    }
+
+    private static async Task TrySwitchEnemyToAttackIntentAsync(Creature enemy)
+    {
+        MonsterModel? monster = enemy.Monster;
+        if (monster == null || !enemy.IsAlive) return;
+
+        // 若原本已經是攻擊意圖則維持不變
+        if (monster.NextMove?.Intents != null && monster.NextMove.Intents.Any(i => i is AttackIntent))
+        {
+            return;
+        }
+
+        MonsterMoveStateMachine? sm = monster.MoveStateMachine;
+        if (sm?.States == null || sm.States.Count == 0) return;
+
+        var attackMoves = sm.States.Values
+            .OfType<MoveState>()
+            .Where(ms => ms.Intents != null && ms.Intents.Any(i => i is AttackIntent))
+            .OrderBy(ms => ms.StateId, StringComparer.Ordinal)
+            .ToList();
+
+        if (attackMoves.Count == 0) return;
+
+        int pickIdx = (int)(Math.Abs((long)(enemy.CombatId ?? 0u)) % attackMoves.Count);
+        MoveState chosenMove = attackMoves[pickIdx];
+        try
+        {
+            monster.SetMoveImmediate(chosenMove, forceTransition: true);
+            NCreature? node = NCombatRoom.Instance?.GetCreatureNode(enemy);
+            if (node != null)
+            {
+                await node.RefreshIntents();
+            }
+        }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] SarkazSentinel failed switching intent for {enemy.Name}: {ex.Message}");
+        }
+    }
+}
+
+/// <summary>
+/// 自訂狀態 26（PRTS 淬火塵霾）：凋亡損傷（Amount = 距離爆發剩餘破甲次數，滿 3 次爆發）
+/// 每次承受敵方破甲傷害計數 -1；歸零爆發傷害、2 層虛弱並使下回合開始失去 1 點能量（爆條當回合進冷卻）。
+/// </summary>
+public sealed class NecrosisImpairmentPower : ModPowerTemplate
+{
+    private const int Threshold = 3;
+    private int _cooldownRound = -1;
+    private bool _loseEnergyNextTurn;
+
+    public override PowerType Type => PowerType.Debuff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "NECROSIS_IMPAIRMENT.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "NECROSIS_IMPAIRMENT.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    public override async Task AfterDamageReceived(
+        PlayerChoiceContext choiceContext,
+        Creature target,
+        DamageResult result,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource)
+    {
+        if (target != Owner || Owner == null || !Owner.IsPlayer || Owner.IsPet || !Owner.IsAlive) return;
+        if (dealer?.Side != CombatSide.Enemy || result.UnblockedDamage <= 0) return;
+
+        int curRound = Owner.CombatState?.RoundNumber ?? 0;
+        if (_cooldownRound == curRound) return;
+
+        int remaining = Amount - 1;
+        if (remaining > 0)
+        {
+            SetAmount(remaining, silent: true);
+            InvokeDisplayAmountChanged();
+            return;
+        }
+
+        _cooldownRound = curRound;
+        _loseEnergyNextTurn = true;
+        SetAmount(Threshold, silent: true);
+        InvokeDisplayAmountChanged();
+        Flash();
+
+        IRunState? runState = Owner.CombatState?.RunState;
+        int burstDmg = 6;
+        int burstWeak = 2;
+        if (runState != null && Entry.TryGetContractState(runState, out ContractRunState? contracts) && contracts != null)
+        {
+            if (contracts.NecrosisBurstDamage > 0) burstDmg = contracts.NecrosisBurstDamage;
+            if (contracts.NecrosisBurstWeak > 0) burstWeak = contracts.NecrosisBurstWeak;
+        }
+
+        await CreatureCmd.Damage(choiceContext, Owner, burstDmg, ValueProp.Unblockable | ValueProp.Unpowered, null, null);
+        if (Owner.IsAlive && burstWeak > 0)
+        {
+            await PowerCmd.Apply<WeakPower>(choiceContext, Owner, burstWeak, null, null);
+        }
+    }
+
+    public override async Task AfterSideTurnStart(
+        CombatSide side,
+        IReadOnlyList<Creature> participants,
+        ICombatState combatState)
+    {
+        if (side == CombatSide.Player && _loseEnergyNextTurn && Owner?.Player != null && Owner.IsAlive)
+        {
+            _loseEnergyNextTurn = false;
+            await PlayerCmd.LoseEnergy(1m, Owner.Player);
+        }
+    }
+}
+
+/// <summary>
+/// 自訂狀態 27（PRTS 戰術演習）：高能源石蟲・高能自爆（Amount = 死亡自爆傷害：6 或 10，可被護甲格擋）
+/// </summary>
+public sealed class VolatileSlugPower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "VOLATILE_SLUG.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "VOLATILE_SLUG.description");
+            loc.Add("Amount", Amount);
+            return loc;
+        }
+    }
+
+    public override async Task AfterDeath(
+        PlayerChoiceContext choiceContext,
+        Creature creature,
+        CardModel? source,
+        bool wasRemovalPrevented,
+        float deathAnimLength)
+    {
+        if (wasRemovalPrevented || creature != Owner || Owner == null || Amount <= 0)
+        {
+            return;
+        }
+
+        ICombatState? combatState = Owner.CombatState;
+        if (combatState == null) return;
+
+        var alivePlayers = combatState.PlayerCreatures.Where(c => c.IsAlive && !c.IsPet).ToList();
+        if (alivePlayers.Count > 0)
+        {
+            await CreatureCmd.Damage(choiceContext, alivePlayers, Amount, ValueProp.Unpowered, Owner);
+        }
+    }
+}
+
+/// <summary>
+/// 自訂狀態 28（集成戰略藏品「刀舞」專屬狀態）：
+/// 每回合每打出 1 張攻擊牌獲得 +1 臨時力量（回合結束時解除）；
+/// 每連續打出 3 張攻擊牌獲得 +1 永久力量（打出非攻擊牌時重置連續計數）。
+/// 顯示數值 Amount = 當前連續攻擊進度（0～2）。
+/// </summary>
+public sealed class BladeDancePower : ModPowerTemplate
+{
+    private int _consecutiveAttacks;
+    private int _tempStrengthThisTurn;
+
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+    public override bool AllowNegative => false;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "BLADE_DANCE.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "BLADE_DANCE.description");
+            loc.Add("Amount", _consecutiveAttacks);
+            loc.Add("TempStr", _tempStrengthThisTurn);
+            return loc;
+        }
+    }
+
+    public void ResetInitialDisplay()
+    {
+        _consecutiveAttacks = 0;
+        _tempStrengthThisTurn = 0;
+        SetAmount(0, silent: true);
+        InvokeDisplayAmountChanged();
+    }
+
+    public override async Task AfterCardPlayed(PlayerChoiceContext choiceContext, CardPlay cardPlay)
+    {
+        CardModel? card = cardPlay?.Card;
+        if (Owner == null || !Owner.IsAlive || card?.Owner?.Creature != Owner)
+        {
+            return;
+        }
+
+        if (card.Type == CardType.Attack)
+        {
+            _tempStrengthThisTurn++;
+            _consecutiveAttacks++;
+
+            bool gainedPermanent = _consecutiveAttacks >= 3;
+            if (gainedPermanent)
+            {
+                _consecutiveAttacks = 0;
+                Flash();
+            }
+
+            SetAmount(_consecutiveAttacks, silent: true);
+            InvokeDisplayAmountChanged();
+
+            await PowerCmd.Apply<StrengthPower>(choiceContext, Owner, gainedPermanent ? 2m : 1m, Owner, null);
+        }
+        else if (_consecutiveAttacks > 0)
+        {
+            _consecutiveAttacks = 0;
+            SetAmount(0, silent: true);
+            InvokeDisplayAmountChanged();
+        }
+    }
+
+    public override async Task BeforeSideTurnEnd(
+        PlayerChoiceContext choiceContext,
+        CombatSide side,
+        IEnumerable<Creature> participants)
+    {
+        if (side != CombatSide.Player || Owner == null || !Owner.IsAlive || _tempStrengthThisTurn <= 0)
+        {
+            return;
+        }
+
+        int toRemove = _tempStrengthThisTurn;
+        _tempStrengthThisTurn = 0;
+        InvokeDisplayAmountChanged();
+
+        StrengthPower? str = Owner.GetPower<StrengthPower>();
+        if (str != null)
+        {
+            await PowerCmd.ModifyAmount(choiceContext, str, -toRemove, Owner, null, silent: true);
+        }
+    }
+}
+
+/// <summary>
+/// 追蹤受「尖滅測試：動力裝甲過載」標記為【高壓鎖定】的卡牌，並即時同步 NCard 紅金戰術卡牌特效。
+/// </summary>
+internal static class MechaLockdownCardTracker
+{
+    private static readonly Dictionary<ulong, HashSet<CardModel>> LockedByPlayer = new();
+    private static readonly Dictionary<ulong, int> RemainingByPlayer = new();
+
+    public static void Clear()
+    {
+        LockedByPlayer.Clear();
+        RemainingByPlayer.Clear();
+    }
+
+    public static void SetPlayerLockedCards(ulong playerNetId, IEnumerable<CardModel> cards, int remainingPlays)
+    {
+        LockedByPlayer[playerNetId] = new HashSet<CardModel>(cards, ReferenceEqualityComparer.Instance);
+        RemainingByPlayer[playerNetId] = Math.Max(0, remainingPlays);
+        RefreshAllCardVisuals();
+    }
+
+    public static void SetPlayerRemainingPlays(ulong playerNetId, int remainingPlays)
+    {
+        RemainingByPlayer[playerNetId] = Math.Max(0, remainingPlays);
+        RefreshAllCardVisuals();
+    }
+
+    public static bool IsLocked(CardModel? card)
+    {
+        if (card?.Owner == null) return false;
+        return LockedByPlayer.TryGetValue(card.Owner.NetId, out HashSet<CardModel>? set) && set.Contains(card);
+    }
+
+    public static bool IsPlayerCapReached(CardModel? card)
+    {
+        if (card?.Owner == null) return false;
+        return RemainingByPlayer.TryGetValue(card.Owner.NetId, out int rem) && rem <= 0;
+    }
+
+    public static int GetLockedCount(ulong playerNetId) =>
+        LockedByPlayer.TryGetValue(playerNetId, out HashSet<CardModel>? set) ? set.Count : 0;
+
+    public static void RefreshAllCardVisuals()
+    {
+        try
+        {
+            SceneTree? tree = Engine.GetMainLoop() as SceneTree;
+            Node? root = tree?.Root;
+            if (root == null) return;
+            RefreshSubtree(root);
+        }
+        catch { }
+    }
+
+    private static void RefreshSubtree(Node node)
+    {
+        if (node is NCard ncard && GodotObject.IsInstanceValid(ncard))
+        {
+            MechaLockdownCardVisualPatch.ApplyVisualOverlay(ncard);
+        }
+
+        int count = node.GetChildCount();
+        for (int i = 0; i < count; i++)
+        {
+            RefreshSubtree(node.GetChild(i));
+        }
+    }
+}
+
+/// <summary>
+/// 自訂狀態 29（尖滅測試：動力裝甲過載・玩家側）：高壓鎖定（Amount = 本回合剩餘可打出標記牌數，上限 2 張）
+/// 每回合開始將全戰鬥牌組 40% 的牌附加【高壓鎖定】卡牌特效；
+/// 帶有標記的牌本回合最多打出 2 張，且每打出 1 張會使隨機 1 名存活敵人獲得【裝甲過載】（本回合攻擊 +10%）！
+/// </summary>
+public sealed class MechaLockdownPower : ModPowerTemplate
+{
+    public const int DefaultTurnCap = 2;
+    public int LockPercent { get; set; } = 40;
+
+    public override PowerType Type => PowerType.Debuff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+    public override bool AllowNegative => false;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "MECHA_LOCKDOWN.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            ulong netId = Owner?.Player?.NetId ?? 0UL;
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "MECHA_LOCKDOWN.description");
+            loc.Add("Percent", LockPercent);
+            loc.Add("Amount", Math.Max(0, Amount));
+            loc.Add("Tagged", MechaLockdownCardTracker.GetLockedCount(netId));
+            return loc;
+        }
+    }
+
+    public override Task AfterSideTurnStart(
+        CombatSide side,
+        IReadOnlyList<Creature> participants,
+        ICombatState combatState)
+    {
+        if (side != CombatSide.Player || Owner?.Player == null || !Owner.IsAlive)
+        {
+            return Task.CompletedTask;
+        }
+
+        SetAmount(DefaultTurnCap, silent: true);
+        RollTurnLockedCards(Owner.Player, combatState.RoundNumber);
+        InvokeDisplayAmountChanged();
+        return Task.CompletedTask;
+    }
+
+    public void RollTurnLockedCards(Player player, int roundNumber)
+    {
+        PlayerCombatState? pcs = player.PlayerCombatState;
+        if (pcs == null) return;
+
+        var allCards = new List<CardModel>();
+        if (pcs.Hand?.Cards != null) allCards.AddRange(pcs.Hand.Cards);
+        if (pcs.DrawPile?.Cards != null) allCards.AddRange(pcs.DrawPile.Cards);
+        if (pcs.DiscardPile?.Cards != null) allCards.AddRange(pcs.DiscardPile.Cards);
+
+        if (allCards.Count == 0)
+        {
+            MechaLockdownCardTracker.SetPlayerLockedCards(player.NetId, Array.Empty<CardModel>(), Amount);
+            return;
+        }
+
+        int pct = Math.Clamp(LockPercent, 10, 100);
+        int targetCount = Math.Clamp((int)DifficultyMath.RoundAwayFromZero(allCards.Count * (pct / 100m)), 1, allCards.Count);
+
+        int seed = HashCode.Combine(player.NetId, roundNumber, allCards.Count, 0x4D3C);
+        var rng = new Random(seed);
+        var pool = new List<CardModel>(allCards);
+        var chosen = new List<CardModel>(targetCount);
+
+        for (int i = 0; i < targetCount && pool.Count > 0; i++)
+        {
+            int idx = rng.Next(pool.Count);
+            chosen.Add(pool[idx]);
+            pool.RemoveAt(idx);
+        }
+
+        MechaLockdownCardTracker.SetPlayerLockedCards(player.NetId, chosen, Amount);
+    }
+
+    public override bool ShouldPlay(CardModel card, AutoPlayType autoPlayType)
+    {
+        if (Owner?.Player == null || card?.Owner != Owner.Player)
+        {
+            return true;
+        }
+
+        if (MechaLockdownCardTracker.IsLocked(card) && Amount <= 0)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    public override async Task AfterCardPlayed(PlayerChoiceContext choiceContext, CardPlay cardPlay)
+    {
+        CardModel? card = cardPlay?.Card;
+        if (Owner?.Player == null || card?.Owner != Owner.Player || !MechaLockdownCardTracker.IsLocked(card))
+        {
+            return;
+        }
+
+        int next = Math.Max(0, Amount - 1);
+        SetAmount(next, silent: true);
+        InvokeDisplayAmountChanged();
+        MechaLockdownCardTracker.SetPlayerRemainingPlays(Owner.Player.NetId, next);
+
+        ICombatState? combatState = Owner.CombatState;
+        if (combatState == null) return;
+
+        var aliveEnemies = combatState.HittableEnemies.Where(e => e.IsAlive).ToList();
+        if (aliveEnemies.Count == 0) return;
+
+        int seed = HashCode.Combine(Owner.Player.NetId, combatState.RoundNumber, next, aliveEnemies.Count, card.Id.ToString());
+        Creature target = aliveEnemies[new Random(seed).Next(aliveEnemies.Count)];
+        await PowerCmd.Apply<MechaOverloadPower>(choiceContext, target, 1, Owner, null);
+    }
+}
+
+/// <summary>
+/// 自訂狀態 30（尖滅測試：動力裝甲過載・敵方側）：裝甲過載（Amount = 層數，每層本回合傷害 +10%）
+/// 玩家每打出 1 張【高壓鎖定】牌即隨機賦予敵人 1 層，於敵方回合結束自動解除！
+/// </summary>
+public sealed class MechaOverloadPower : ModPowerTemplate
+{
+    public override PowerType Type => PowerType.Buff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "MECHA_OVERLOAD.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "MECHA_OVERLOAD.description");
+            loc.Add("Amount", Amount);
+            loc.Add("Percent", Amount * 10);
+            return loc;
+        }
+    }
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (dealer != Owner || Amount <= 0 || amount <= 0m)
+        {
+            return 1m;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        {
+            return 1m;
+        }
+
+        return 1m + (Amount * 0.10m);
+    }
+
+    public override async Task BeforeSideTurnEnd(
+        PlayerChoiceContext choiceContext,
+        CombatSide side,
+        IEnumerable<Creature> participants)
+    {
+        if (side == CombatSide.Enemy && Owner != null)
+        {
+            await PowerCmd.Remove(this);
+        }
+    }
+}
+
+/// <summary>
+/// 為受【高壓鎖定】標記的卡牌加上專屬紅金戰術外框與頂端徽章特效。
+/// </summary>
+[HarmonyPatch(typeof(NCard), nameof(NCard.UpdateVisuals))]
+internal static class MechaLockdownCardVisualPatch
+{
+    private const string VfxNodeName = "ActDiffMechaLockVfx";
+
+    private static void Postfix(NCard __instance)
+    {
+        ApplyVisualOverlay(__instance);
+    }
+
+    internal static void ApplyVisualOverlay(NCard cardNode)
+    {
+        if (!GodotObject.IsInstanceValid(cardNode)) return;
+
+        bool locked = MechaLockdownCardTracker.IsLocked(cardNode.Model);
+        Control? existing = cardNode.GetNodeOrNull<Control>(VfxNodeName);
+
+        if (!locked)
+        {
+            if (existing != null) existing.Visible = false;
+            return;
+        }
+
+        bool capReached = MechaLockdownCardTracker.IsPlayerCapReached(cardNode.Model);
+        if (existing == null)
+        {
+            existing = CreateVfxOverlay();
+            cardNode.AddChild(existing);
+        }
+
+        existing.Visible = true;
+        existing.MoveToFront();
+
+        PanelContainer? frame = existing.GetNodeOrNull<PanelContainer>("LockFrame");
+        Label? badge = existing.GetNodeOrNull<Label>("LockBadge/LockBadgeText");
+        PanelContainer? badgeBox = existing.GetNodeOrNull<PanelContainer>("LockBadge");
+
+        if (frame != null)
+        {
+            frame.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+            {
+                BgColor = capReached ? new Color(0.28f, 0.03f, 0.05f, 0.34f) : new Color(0.95f, 0.28f, 0.16f, 0.10f),
+                BorderColor = capReached ? TacticalTheme.CrimsonBright : new Color(1.0f, 0.45f, 0.18f, 0.96f),
+                BorderWidthTop = 4,
+                BorderWidthBottom = 4,
+                BorderWidthLeft = 4,
+                BorderWidthRight = 4,
+                CornerRadiusTopLeft = 14,
+                CornerRadiusTopRight = 14,
+                CornerRadiusBottomLeft = 14,
+                CornerRadiusBottomRight = 14
+            });
+        }
+
+        if (badgeBox != null)
+        {
+            badgeBox.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+            {
+                BgColor = capReached ? new Color(0.45f, 0.05f, 0.08f, 0.96f) : new Color(0.14f, 0.05f, 0.06f, 0.94f),
+                BorderColor = capReached ? TacticalTheme.CrimsonBright : TacticalTheme.GoldBright,
+                BorderWidthTop = 2,
+                BorderWidthBottom = 2,
+                BorderWidthLeft = 2,
+                BorderWidthRight = 2,
+                CornerRadiusTopLeft = 5,
+                CornerRadiusTopRight = 5,
+                CornerRadiusBottomLeft = 5,
+                CornerRadiusBottomRight = 5
+            });
+        }
+
+        if (badge != null)
+        {
+            badge.Text = capReached ? "⛔ 高壓鎖定 (已滿 2/2)" : "⚡ 高壓鎖定 · 打出疊過載";
+            badge.AddThemeColorOverride("font_color", capReached ? TacticalTheme.CrimsonBright : TacticalTheme.GoldBright);
+        }
+    }
+
+    private static Control CreateVfxOverlay()
+    {
+        var root = new Control
+        {
+            Name = VfxNodeName,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            ZIndex = 12
+        };
+
+        // 對應 NCard 標準尺寸（約 300x422，中心對齊）
+        var frame = new PanelContainer
+        {
+            Name = "LockFrame",
+            Position = new Vector2(-152f, -214f),
+            Size = new Vector2(304f, 428f),
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        root.AddChild(frame);
+
+        var badge = new PanelContainer
+        {
+            Name = "LockBadge",
+            Position = new Vector2(-118f, -236f),
+            Size = new Vector2(236f, 28f),
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        var badgeLbl = new Label
+        {
+            Name = "LockBadgeText",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        badgeLbl.AddThemeFontSizeOverride("font_size", 15);
+        badge.AddChild(badgeLbl);
+        root.AddChild(badge);
+
+        return root;
+    }
+}
+
+/// <summary>
+/// 追蹤 AttackCommand 執行期，讓連擊過載多段攻擊在傷害計算期間套用 70% 單段縮放。
+/// </summary>
+[HarmonyPatch(typeof(AttackCommand), "ExecuteInternal")]
+internal static class AttackCommandOverloadPatch
+{
+    private static void Prefix(AttackCommand __instance)
+    {
+        MultiHitOverloadTracker.PushCommand(__instance);
+    }
+
+    private static void Finalizer(AttackCommand __instance)
+    {
+        MultiHitOverloadTracker.PopCommand(__instance);
+    }
+}
+
+/// <summary>
 /// 多人「獵殺標記」隊友傳盾機制：
 /// 當場上有玩家帶有【獵殺標記】時，未標記的存活隊友獲得護甲會自動轉移並疊加到被集火的目標身上！
 /// </summary>
@@ -2232,6 +3212,30 @@ internal static class MultiAttackIntentSyncPatch
         }
 
         __result.Add("Repeat", __instance.Repeats + bonusHits);
+    }
+}
+
+[HarmonyPatch(typeof(AttackIntent), nameof(AttackIntent.GetSingleDamage))]
+internal static class MultiHitIntentSingleDamagePreviewPatch
+{
+    private static void Prefix(AttackIntent __instance, Creature owner, out bool __state)
+    {
+        __state = __instance is MultiAttackIntent &&
+                  __instance.Repeats > 1 &&
+                  owner != null &&
+                  owner.GetPowerAmount<MultiHitOverloadPower>() > 0;
+        if (__state)
+        {
+            MultiHitOverloadTracker.PushPreview(owner!);
+        }
+    }
+
+    private static void Finalizer(Creature owner, bool __state)
+    {
+        if (__state && owner != null)
+        {
+            MultiHitOverloadTracker.PopPreview(owner);
+        }
     }
 }
 

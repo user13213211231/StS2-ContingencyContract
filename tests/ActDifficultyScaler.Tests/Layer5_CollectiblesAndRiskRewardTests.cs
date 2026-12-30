@@ -192,8 +192,9 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
             Assert.Contains(enrage.Effects.PlayerStartPowers, p => p.PowerType.Name == "StrengthPower" && p.Amount == expectedStr);
         }
 
-        // v0.14.0 新增 5 個詞條家族完整驗證
-        Assert.Equal(57, ContractCatalog.Families.Count);
+        // v0.14.0 ~ v0.15.0 詞條家族總數與核心機制驗證
+        Assert.Equal(63, ContractCatalog.Families.Count);
+        Assert.Equal(125, ContractCatalog.All.Count);
         Assert.True(ContractCatalog.TryGet("apex_frostnova_3", out ContractDefinition frost));
         Assert.Equal(10, frost.Effects.FrostNovaSingleTargetBlock);
         Assert.DoesNotContain(frost.Effects.EnemyStartPowers, p => p.PowerType == typeof(FrostNovaPower));
@@ -279,6 +280,132 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
     }
 
     [Fact]
+    public void V015_SurvivorContractRework_VictoryHealNerfs_AndSixPrtsContracts()
+    {
+        // 1. 集成戰略藏品門檻改為每滿 4 點危機等級觸發一次
+        Assert.Equal(4, CollectibleCatalog.RiskPerCollectible);
+
+        // 2. 生還者合約改版：攻擊成長型藏品（普通 +1% / 菁英 +3% / Boss +5%，上限 35%，達上限每回合 +1 能量）
+        Assert.True(CollectibleCatalog.TryGet("survivor_contract", out CollectibleDefinition survivor));
+        Assert.Equal(CollectibleCategory.Offense, survivor.Category);
+        Assert.Null(survivor.ImmediateReward);
+        Assert.Equal(0, survivor.Effects.VictoryHeal);
+        Assert.Equal(0, survivor.Effects.VictoryGold);
+        Assert.True(survivor.Effects.HasSurvivorContractScaling);
+        Assert.Equal(0.35m, survivor.Effects.SurvivorContractDamageCap);
+
+        CollectibleAggregate survAgg = CollectibleCatalog.Aggregate(["survivor_contract"]);
+        Assert.Equal(0.21m, survAgg.CalculateSurvivorAttackBonus(10, 2, 1)); // 10% + 6% + 5% = 21%
+        Assert.False(survAgg.IsSurvivorContractCapped(10, 2, 1));
+        Assert.Equal(0, survAgg.GetEffectiveMaxEnergyBonus(80, 80, 10, 2, 1));
+        Assert.Equal(1.21m, survAgg.CalculateAttackMultiplier(2, 80, 80, 0, 0, false, false, 0, 10, 2, 1));
+
+        // 達到並超過 35% 上限時嚴格封頂 35%，並永久啟動每回合 +1 能量上限
+        Assert.Equal(0.35m, survAgg.CalculateSurvivorAttackBonus(15, 5, 2)); // 15+15+10=40% -> cap 35%
+        Assert.True(survAgg.IsSurvivorContractCapped(15, 5, 2));
+        Assert.Equal(1, survAgg.GetEffectiveMaxEnergyBonus(80, 80, 15, 5, 2));
+        Assert.Equal(1.35m, survAgg.CalculateAttackMultiplier(2, 80, 80, 0, 0, false, false, 0, 15, 5, 2));
+
+        // 數值總覽快照同步呈現生還者合約加成與 +1 能量
+        var state = new ContractRunState
+        {
+            NormalCombatWins = 14,
+            EliteCombatWins = 4,
+            BossCombatWins = 2
+        };
+        ulong pid = 777UL;
+        state.TryRecordPlayerCollectible(pid, "survivor_contract");
+        var snap = PlayerTacticalStatsSnapshot.Build(new DifficultyRunConfig(), state, 2, 35, 80, 80, 100, pid, 1);
+        Assert.Equal(0.35m, snap.SurvivorContractCurrentBonus);
+        Assert.True(snap.SurvivorContractEnergyActive);
+        Assert.Equal(1, snap.MaxEnergyDelta);
+        Assert.Equal(1.35m, snap.TotalAttackMultiplier);
+
+        // 3. 戰勝回血削弱驗證（保留一次性收錄回血/上限，下修每戰勝回血）
+        Assert.True(CollectibleCatalog.TryGet("healers_grace", out CollectibleDefinition healer));
+        Assert.Equal(1.25m, healer.Effects.HealMultiplier);
+        Assert.Equal(2, healer.Effects.VictoryHeal);
+
+        Assert.True(CollectibleCatalog.TryGet("originium_iris", out CollectibleDefinition iris));
+        Assert.Equal(0, iris.Effects.VictoryHeal);
+        Assert.Equal(10, iris.ImmediateReward?.MaxHpBonus);
+        Assert.Equal(1, iris.ImmediateReward?.ChooseUpgrades);
+        Assert.Equal(0, iris.ImmediateReward?.RandomUpgrades);
+
+        // 3b. 「刀舞」與「騎士戒律·新編」改版驗證
+        Assert.True(CollectibleCatalog.TryGet("blade_dance", out CollectibleDefinition bladeDance));
+        Assert.True(bladeDance.Effects.HasBladeDancePower);
+        Assert.Equal(1, bladeDance.Effects.FirstTurnEnergyBonus);
+        Assert.Equal(0, bladeDance.Effects.CombatStartStrength);
+
+        Assert.True(CollectibleCatalog.TryGet("knight_precepts", out CollectibleDefinition knight));
+        Assert.Equal(0, knight.Effects.UnspentEnergyToBlock);
+        Assert.Equal(0.10m, knight.Effects.BlockBonusPer100Gold);
+        Assert.Equal(0.60m, knight.Effects.BlockBonusPer100GoldCap);
+
+        CollectibleAggregate kpAgg = CollectibleCatalog.Aggregate(["knight_precepts"]);
+        Assert.Equal(0.00m, kpAgg.CalculateGoldBlockBonus(99));
+        Assert.Equal(0.10m, kpAgg.CalculateGoldBlockBonus(100));
+        Assert.Equal(0.30m, kpAgg.CalculateGoldBlockBonus(350));
+        Assert.Equal(0.60m, kpAgg.CalculateGoldBlockBonus(600));
+        Assert.Equal(0.60m, kpAgg.CalculateGoldBlockBonus(9999));
+        Assert.Equal(1.30m, kpAgg.CalculateBlockMultiplier(0, 350));
+
+        state.TryRecordPlayerCollectible(pid, "knight_precepts");
+        state.TryRecordPlayerCollectible(pid, "blade_dance");
+        var snap2 = PlayerTacticalStatsSnapshot.Build(new DifficultyRunConfig(), state, 2, 35, 80, 80, 450, pid, 1);
+        Assert.Equal(0.40m, snap2.KnightPreceptsCurrentBonus);
+        Assert.Equal(1.40m, snap2.TotalBlockMultiplier);
+        Assert.True(snap2.Collectibles.HasBladeDancePower);
+
+        Assert.True(ContractCatalog.TryGet("frontline_advance_1", out ContractDefinition fa1));
+        Assert.True(ContractCatalog.TryGet("frontline_advance_2", out ContractDefinition fa2));
+        Assert.Equal(2, fa1.Effects.VictoryBonusHeal);
+        Assert.Equal(3, fa2.Effects.VictoryBonusHeal);
+
+        Assert.True(ContractCatalog.TryGet("enemy_bloodthirst_1", out ContractDefinition bt1));
+        Assert.True(ContractCatalog.TryGet("enemy_bloodthirst_2", out ContractDefinition bt2));
+        Assert.Equal(2, bt1.Effects.VictoryBonusHeal);
+        Assert.Equal(4, bt2.Effects.VictoryBonusHeal);
+
+        Assert.True(ContractCatalog.TryGet("mp_death_frenzy_1", out ContractDefinition df1));
+        Assert.True(ContractCatalog.TryGet("mp_death_frenzy_2", out ContractDefinition df2));
+        Assert.Equal(2, df1.Effects.SurvivalVictoryBonusHeal);
+        Assert.Equal(3, df2.Effects.SurvivalVictoryBonusHeal);
+
+        // 4. 新增 6 組 PRTS 危機合約詞條與來源三級標註驗證
+        Assert.True(ContractCatalog.TryGet("apex_patriot_3", out ContractDefinition patriot));
+        Assert.Equal(75, patriot.Effects.PatriotMarchSingleTargetPercent);
+        Assert.Equal(0.25m, patriot.Effects.EnemyHpBonus);
+
+        Assert.True(ContractCatalog.TryGet("sarkaz_sentinel_2", out ContractDefinition sentinel2));
+        Assert.Equal(4, sentinel2.Effects.SarkazSentinelStrength);
+
+        Assert.True(ContractCatalog.TryGet("necrosis_impairment_2", out ContractDefinition necrosis2));
+        Assert.Equal(10, necrosis2.Effects.NecrosisBurstDamage);
+        Assert.Equal(2, necrosis2.Effects.NecrosisBurstWeak);
+
+        Assert.True(ContractCatalog.TryGet("volatile_slug_2", out ContractDefinition slug2));
+        Assert.Equal(10, slug2.Effects.VolatileSlugDeathDamage);
+        Assert.Equal(28, slug2.Effects.VictoryBonusGold);
+
+        Assert.True(ContractCatalog.TryGet("physical_ward_2", out ContractDefinition phys2));
+        Assert.Equal(0.75m, phys2.Effects.EnemyAttackDamageTakenMultiplier);
+        Assert.Equal(1.20m, phys2.Effects.EnemyNonAttackDamageTakenMultiplier);
+
+        Assert.True(ContractCatalog.TryGet("arts_ward_2", out ContractDefinition arts2));
+        Assert.Equal(0.65m, arts2.Effects.EnemyNonAttackDamageTakenMultiplier);
+        Assert.Equal(1.16m, arts2.Effects.EnemyAttackDamageTakenMultiplier);
+
+        int officialCount = ContractCatalog.Families.Count(f => f.OriginKind == ContractOriginKind.OfficialArknights);
+        int inspiredCount = ContractCatalog.Families.Count(f => f.OriginKind == ContractOriginKind.ArknightsInspired);
+        int originalCount = ContractCatalog.Families.Count(f => f.OriginKind == ContractOriginKind.SpireOriginal);
+        Assert.True(officialCount > 0 && inspiredCount > 0 && originalCount > 0);
+        Assert.Equal(ContractCatalog.Families.Count, officialCount + inspiredCount + originalCount);
+        Assert.All(ContractCatalog.Families, f => Assert.False(string.IsNullOrWhiteSpace(f.OriginLabel)));
+    }
+
+    [Fact]
     public void CollectibleProgress_TracksPerPlayerIndependentlyAndCarriesOverOverflow()
     {
         var state = new ContractRunState();
@@ -289,17 +416,17 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
         Assert.Equal(0, state.GetPendingCollectiblePicks(p1));
         Assert.Equal(0, state.GetNextCollectibleProgress());
 
-        // 簽 Lv.1（+1）+ Lv.1（+1）= 風險 2 → 進度 2/3，尚未達標
+        // 簽 Lv.1（+1）+ Lv.1（+1）= 風險 2 → 進度 2/4，尚未達標
         state.SelectedTagIds.Add("enemy_hp_1");
         state.SelectedTagIds.Add("enemy_atk_1");
         Assert.Equal(2, state.TotalRiskLevel);
         Assert.Equal(2, state.GetNextCollectibleProgress());
         Assert.Equal(0, state.GetPendingCollectiblePicks(p1));
 
-        // 再簽一個 Lv.3 終極協議 → 風險 5（5/3 = 解鎖 1 次，溢出保留 2/3 進度）
+        // 再簽一個 Lv.3 終極協議 → 風險 5（5/4 = 解鎖 1 次，溢出保留 1/4 進度）
         state.SelectedTagIds.Add("apex_fire_and_steel_3");
         Assert.Equal(5, state.TotalRiskLevel);
-        Assert.Equal(2, state.GetNextCollectibleProgress());
+        Assert.Equal(1, state.GetNextCollectibleProgress());
         Assert.Equal(1, state.GetPendingCollectiblePicks(p1));
         Assert.Equal(1, state.GetPendingCollectiblePicks(p2));
 
@@ -406,5 +533,106 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
 
             Assert.Equal(CollectibleCatalog.All.Count, owned.Count);
         }
+    }
+
+    [Fact]
+    public void AbyssMode_LocksConfigSuppressesNormalBenefitsRollsUnsignedApexAndBoostsScore()
+    {
+        // 1. 絕境模式設定正規化：強制清空支援合約、維持危機合約間隔 > 0、完整保留預設檔往返
+        var cfg = new DifficultyRunConfig
+        {
+            AbyssModeEnabled = true,
+            ContractIntervalFloors = 0,
+            EnabledSupportIds = [SupportContractCatalog.PrepId, SupportContractCatalog.OrdnanceId]
+        };
+        cfg.Normalize();
+        Assert.True(cfg.AbyssModeEnabled);
+        Assert.Empty(cfg.EnabledSupportIds);
+        Assert.False(cfg.HasAnySupportContract);
+        Assert.Equal(DifficultyRunConfig.DefaultContractIntervalFloors, cfg.ContractIntervalFloors);
+
+        var defaults = new DifficultyDefaults();
+        defaults.CopyFrom(cfg);
+        DifficultyRunConfig restored = defaults.ToRunConfig();
+        Assert.True(restored.AbyssModeEnabled);
+        Assert.Empty(restored.EnabledSupportIds);
+
+        // 2. 絕境模式屏蔽全部一般詞條雙面刃正收益，但嚴格保留所有負面懲罰與藏品收益
+        var state = new ContractRunState
+        {
+            AbyssModeActive = true,
+            BonusCollectiblePicks = 1,
+            SelectedTagIds =
+            [
+                "card_play_cap_3",       // 正常會送攻防 +35%，絕境應歸 1.0x
+                "corrosive_gas_3",       // 正常降攻 25%＋非攻 +35%，絕境應只剩降攻 0.75x、非攻 0%
+                "physical_ward_2",       // 正常敵減攻傷 25%＋非攻 +20%，絕境應只剩敵減攻傷 0.75x、非攻 1.0x
+                "arts_ward_2",           // 正常敵減非攻 35%＋攻傷 +16%，絕境應只剩敵減非攻 0.65x、攻傷 1.0x
+                "originium_erosion_3",   // 正常我方 -30% 血、敵方 -15% 血，絕境應只剩我方 -30% 血、敵方 0%
+                "enemy_enrage_3",        // 正常開戰玩家 +3 力，絕境應為空
+                "frontline_advance_2",   // 正常戰勝回血，絕境應為 0
+                "nutritious_ration_2",   // 正常戰勝加血上限，絕境應為 0
+                "volatile_slug_2",       // 正常戰勝 +28 金，絕境應為 0
+                "enemy_regen_block_2",   // 正常破甲回盾回能，絕境應為 0
+                "strategic_dispatch_2",  // 正常觸發回能抽牌，絕境應為 0
+                "apex_fire_and_steel_3", // 已簽終極協議 #1
+                "apex_zizai_3"           // 已簽終極協議 #2（達一般上限 2）
+            ]
+        };
+        state.Normalize();
+
+        Assert.Equal(0.75m, state.PlayerAttackMultiplier);         // 僅保留腐蝕氣體 -25%，屏蔽交戰區 +35%
+        Assert.Equal(1.00m, state.PlayerBlockMultiplier);          // 屏蔽交戰區 +35%
+        Assert.Equal(0m, state.PlayerNonAttackDamageBonusFraction); // 屏蔽腐蝕氣體 +35% 非攻
+        Assert.Equal(0.75m, state.EnemyAttackDamageTakenMultiplier);    // 保留物理防護 0.75x，屏蔽法術防護 1.16x
+        Assert.Equal(0.65m, state.EnemyNonAttackDamageTakenMultiplier); // 保留法術防護 0.65x，屏蔽物理防護 1.20x
+        Assert.Equal(0.30m, state.CombatMaxHpReductionFraction);   // 保留我方侵蝕 -30%
+        Assert.Equal(0m, state.EnemyCombatMaxHpReductionFraction); // 屏蔽敵方侵蝕 -15%
+        Assert.Empty(state.GetPlayerStartPowers());                // 屏蔽沸騰開戰力量
+        Assert.Equal(0, state.VictoryBonusHeal);
+        Assert.Equal(0, state.VictoryBonusGold);
+        Assert.Equal(0, state.NutritiousVictoryMaxHp);
+        Assert.Equal(0, state.EnemyBlockBrokenRewardBlock);
+        Assert.Equal(0, state.EnemyBlockBrokenRewardEnergy);
+        Assert.Equal(0, state.StrategicDispatchTriggerEnergy);
+        Assert.Equal(0, state.StrategicDispatchTriggerDraw);
+
+        // 額外戰前藏品三選一正常計入總解鎖次數
+        Assert.Equal((state.TotalRiskLevel / CollectibleCatalog.RiskPerCollectible) + 1, state.GetTotalUnlockedCollectiblePicks());
+
+        // 3. 關底終極協議轉盤：即使已簽滿 2 個終極協議，仍可突破上限抽出第 3 個未簽終極協議！
+        Assert.Equal(2, state.SignedApexCount);
+        var rng = new Random(20261230);
+        var (chosenApex, candidates) = AbyssProtocolEngine.RollUnsignedApexProtocol(state.SelectedTagIds, rng);
+        Assert.NotNull(chosenApex);
+        Assert.Equal(ContractCategory.Apex, chosenApex!.Category);
+        Assert.DoesNotContain(chosenApex.Id, state.SelectedTagIds);
+        Assert.Equal(10, candidates.Count); // 12 - 2 = 10 個候選
+
+        Assert.True(ContractCatalog.TryGetFamily(chosenApex.FamilyId, out ContractFamily winFam));
+        List<ContractFamily> strip = AbyssProtocolEngine.BuildRouletteStrip(candidates, winFam, rng, totalSlots: 40, winningIndex: 33);
+        Assert.Equal(40, strip.Count);
+        Assert.Equal(winFam.FamilyId, strip[33].FamilyId);
+        for (int i = 1; i < strip.Count; i++)
+        {
+            Assert.NotEqual(strip[i - 1].FamilyId, strip[i].FamilyId);
+        }
+
+        // 4. 絕境協議最終結算分數享受 ×1.25 加成
+        var normalCfg = new DifficultyRunConfig { AbyssModeEnabled = false };
+        var normalState = new ContractRunState { SelectedTagIds = [.. state.SelectedTagIds], AbyssModeActive = false };
+        ContractScoreBreakdown normalScore = ContractScoring.Calculate(normalCfg, normalState, 51, isVictory: true);
+        ContractScoreBreakdown abyssScore = ContractScoring.Calculate(cfg, state, 51, isVictory: true);
+        Assert.Equal(1.0m, normalScore.AbyssBonusMultiplier);
+        Assert.Equal(1.25m, abyssScore.AbyssBonusMultiplier);
+        Assert.Equal((int)DifficultyMath.RoundAwayFromZero(normalScore.FinalScore * 1.25m), abyssScore.FinalScore);
+
+        // 5. 驗證「尖滅測試：動力裝甲過載」改版為 40% 高壓鎖定＋裝甲過載（絕境模式下亦持續生效）與連擊過載 70% 係數
+        Assert.True(ContractCatalog.TryGet("apex_mecha_overload_3", out ContractDefinition mecha));
+        Assert.Equal(40, mecha.Effects.MechaLockdownPercent);
+        Assert.Empty(mecha.Effects.PlayerStartPowers);
+        var mechaAbyssState = new ContractRunState { AbyssModeActive = true, SelectedTagIds = ["apex_mecha_overload_3"] };
+        Assert.Equal(40, mechaAbyssState.MechaLockdownPercent);
+        Assert.Equal(0.70m, MultiHitOverloadTracker.MultiHitDamageMultiplier);
     }
 }

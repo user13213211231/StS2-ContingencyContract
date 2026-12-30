@@ -459,7 +459,7 @@ public static class ContractSelectionOverlay
         {
             Text = isMultiplayer
                 ? "VOTE PROTOCOL // 房主決定各卡片等級（Lv.1~3），全員投票決定採用哪個詞條或不選；票數最高者生效，平手則隨機抽選！"
-                : "PROTOCOL // 每個詞條家族本局僅可選擇一次並鎖定；累計每滿 3 點危機等級即解鎖一次「集成戰略收藏品三選一」！",
+                : $"PROTOCOL // 每個詞條家族本局僅可選擇一次並鎖定；累計每滿 {CollectibleCatalog.RiskPerCollectible} 點危機等級即解鎖一次「集成戰略收藏品三選一」！",
             HorizontalAlignment = HorizontalAlignment.Center,
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             CustomMinimumSize = new Vector2(920f, 0f)
@@ -478,10 +478,11 @@ public static class ContractSelectionOverlay
             ContractRunState st = Entry.GetOrCreateContractState(runState);
             st.Normalize();
 
+            string abyssPrefix = st.AbyssModeActive ? "🔥 絕境模式（無正收益）   ｜   " : "";
             if (!isMultiplayer)
             {
                 subtitle.Text =
-                    $"當前危機等級 RISK Lv.{st.TotalRiskLevel}   ｜   藏品進度 {st.GetNextCollectibleProgress()}/{CollectibleCatalog.RiskPerCollectible}   ｜   詞條基礎分 {st.BaseContractScore}   ｜   終極協議 {st.SignedApexCount}/{ContractCatalog.MaxApexPerRun}";
+                    $"{abyssPrefix}當前危機等級 RISK Lv.{st.TotalRiskLevel}   ｜   藏品進度 {st.GetNextCollectibleProgress()}/{CollectibleCatalog.RiskPerCollectible}   ｜   詞條基礎分 {st.BaseContractScore}   ｜   終極協議 {st.SignedApexCount}/{ContractCatalog.MaxApexPerRun}";
                 skipButton.Text = "SKIP // 跳過此次選擇（+0 分）";
                 TacticalTheme.ApplyButtonStyle(skipButton, TacticalButtonKind.Ghost, 14);
             }
@@ -494,7 +495,7 @@ public static class ContractSelectionOverlay
                                       string.Equals(myChoice, ContractVoteEngine.SkipChoice, StringComparison.Ordinal);
 
                 subtitle.Text =
-                    $"投票進度：{votedCount} / {totalPlayers} 人已投   ｜   RISK Lv.{st.TotalRiskLevel}   ｜   藏品進度 {st.GetNextCollectibleProgress()}/{CollectibleCatalog.RiskPerCollectible}   ｜   平手將隨機抽選";
+                    $"{abyssPrefix}投票進度：{votedCount} / {totalPlayers} 人已投   ｜   RISK Lv.{st.TotalRiskLevel}   ｜   藏品進度 {st.GetNextCollectibleProgress()}/{CollectibleCatalog.RiskPerCollectible}   ｜   平手將隨機抽選";
 
                 skipButton.Text = localVotedSkip
                     ? $"✓ 已投：本輪不簽署（目前 {skipVotes} 票）"
@@ -631,6 +632,22 @@ public static class ContractSelectionOverlay
         summaryLabel.AddThemeColorOverride("font_color", TacticalTheme.TextMuted);
         box.AddChild(summaryLabel);
 
+        // 詞條來源分類標籤（方舟原作 / 方舟改編 / 尖塔原創）
+        var originLabel = new Label
+        {
+            Text = family.OriginLabel,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(262f, 0f)
+        };
+        originLabel.AddThemeFontSizeOverride("font_size", 11);
+        originLabel.AddThemeColorOverride("font_color", family.OriginKind switch
+        {
+            ContractOriginKind.OfficialArknights => TacticalTheme.SupportBlueBright,
+            ContractOriginKind.ArknightsInspired => TacticalTheme.Gold,
+            _ => TacticalTheme.BenefitEmerald
+        });
+        box.AddChild(originLabel);
+
         box.AddChild(TacticalTheme.CreateDivider());
 
         // 等級切換按鈕列（多人模式中僅房主可點擊切換，隊友唯讀同步查看）
@@ -741,9 +758,29 @@ public static class ContractSelectionOverlay
             }
 
             bool hasBanner = false;
+            bool isAbyssMode = Entry.GetOrCreateContractState(runState).AbyssModeActive;
             if (!string.IsNullOrWhiteSpace(tier.BenefitSummary))
             {
-                rewardHolder.AddChild(TacticalTheme.CreateBenefitBanner(tier.BenefitSummary!, 262f));
+                if (isAbyssMode)
+                {
+                    var disabledPanel = new PanelContainer { CustomMinimumSize = new Vector2(262f, 0f) };
+                    disabledPanel.AddThemeStyleboxOverride("panel", TacticalTheme.CreateDataBlockStyle(TacticalTheme.Crimson));
+                    var disabledLbl = new Label
+                    {
+                        Text = $"⛔ 絕境協議：此正收益已失效\n（原：{tier.BenefitSummary}）",
+                        AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                        CustomMinimumSize = new Vector2(238f, 0f)
+                    };
+                    disabledLbl.AddThemeFontSizeOverride("font_size", 11);
+                    disabledLbl.AddThemeColorOverride("font_color", TacticalTheme.CrimsonBright);
+                    disabledPanel.AddChild(disabledLbl);
+                    rewardHolder.AddChild(disabledPanel);
+                }
+                else
+                {
+                    rewardHolder.AddChild(TacticalTheme.CreateBenefitBanner(tier.BenefitSummary!, 262f));
+                }
+
                 hasBanner = true;
             }
 
@@ -855,7 +892,7 @@ public static class ContractSelectionOverlay
         DifficultyHudPanel.SetWaitingForHostContract(false);
         DifficultyHudPanel.RefreshActive();
 
-        // 若累計危機等級已達標（每滿 3 點），立即為本機玩家彈出「集成戰略補給：收藏品三選一」！
+        // 若累計危機等級已達標（每滿 RiskPerCollectible 點），立即為本機玩家彈出「集成戰略補給：收藏品三選一」！
         CollectibleSelectionOverlay.CheckAndOpenForLocalPlayer(runState);
 
         Entry.Logger.Info(
