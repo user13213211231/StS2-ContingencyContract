@@ -16,7 +16,7 @@ namespace ActDifficultyScaler;
 public static class Entry
 {
     public const string ModId = "ActDifficultyScaler";
-    public const string Version = "0.16.0";
+    public const string Version = "0.17.0";
     public const string RunConfigKey = "act_difficulty_config";
     public const string ContractStateKey = "act_contract_state";
     public const string DefaultsKey = "defaults";
@@ -103,7 +103,24 @@ public static class Entry
                 contentRegistry.RegisterPower<MechaOverloadPower>();
                 contentRegistry.RegisterPower<FireRotationPower>();
                 contentRegistry.RegisterPower<SharedLogisticsPower>();
+                contentRegistry.RegisterPower<SamiWillIceWallPower>();
+                contentRegistry.RegisterPower<SamiEntropyTreeScarPower>();
+                contentRegistry.RegisterPower<SamiGardenerBarrierPower>();
+                contentRegistry.RegisterPower<SamiSandsTwinKingPower>();
+                contentRegistry.RegisterPower<SamiNonlinearAccelPower>();
+                contentRegistry.RegisterPower<SamiEmotionalEntityPower>();
+                contentRegistry.RegisterPower<SamiDominionHandPower>();
+                contentRegistry.RegisterPower<SamiNurseryPollutionPower>();
+                contentRegistry.RegisterPower<SamiWillBossCorePower>();
+                contentRegistry.RegisterPower<SamiWillChargingPower>();
+                contentRegistry.RegisterPower<SamiIceCrystalPower>();
+                contentRegistry.RegisterMonster<SamiWillBossMonster>();
+                contentRegistry.RegisterMonster<SamiIceCrystalMinion>();
+                contentRegistry.RegisterGlobalEncounter<SamiWillBossEncounter>();
                 contentRegistry.RegisterCard<StatusCardPool, RuggedTerrainCard>();
+                contentRegistry.RegisterCard<StatusCardPool, SamiNurseryCard>();
+                contentRegistry.RegisterCard<StatusCardPool, SamiStabilizerCard>();
+                contentRegistry.RegisterCard<StatusCardPool, SamiFrostVineCard>();
                 CollectibleRelicRegistry.RegisterAll(contentRegistry);
             }
 
@@ -116,21 +133,24 @@ public static class Entry
                 CollectibleSelectionOverlay.CloseActive();
                 PlayerStatsOverlay.CloseActive();
                 AbyssProtocolRouletteOverlay.CloseActive();
+                SamiFoldartalOverlay.CloseActive();
+                SamiEndingBossOverlay.CloseActive();
                 DifficultyHudPanel.ResetRecentChanges();
 
                 if (TryGetRunConfig(evt.RunState, out DifficultyRunConfig config))
                 {
-                    if (config.AbyssModeEnabled && evt.RunState is RunState concreteStart)
+                    if ((config.AbyssModeEnabled || config.SamiDlcEnabled) && evt.RunState is RunState concreteStart)
                     {
                         ContractState.Modify(concreteStart, s =>
                         {
                             s.Normalize();
-                            s.AbyssModeActive = true;
+                            if (config.AbyssModeEnabled) s.AbyssModeActive = true;
+                            if (config.SamiDlcEnabled) SamiCollapseEngine.InitializeForNewRun(s.Sami);
                         });
                     }
 
                     Logger.Info(
-                        $"[{ModId}] RunStarted mp={evt.IsMultiplayer} host={IsAuthoritativeHost()} abyss={config.AbyssModeEnabled} " +
+                        $"[{ModId}] RunStarted mp={evt.IsMultiplayer} host={IsAuthoritativeHost()} abyss={config.AbyssModeEnabled} samiDlc={config.SamiDlcEnabled} " +
                         $"hp=+{DifficultyRunConfig.FormatPercentNumber(config.HpBonusBp)}% " +
                         $"atk=+{DifficultyRunConfig.FormatPercentNumber(config.AttackBonusBp)}% " +
                         $"blk=+{DifficultyRunConfig.FormatPercentNumber(config.BlockBonusBp)}% " +
@@ -145,6 +165,8 @@ public static class Entry
                 CollectibleSelectionOverlay.CloseActive();
                 PlayerStatsOverlay.CloseActive();
                 AbyssProtocolRouletteOverlay.CloseActive();
+                SamiFoldartalOverlay.CloseActive();
+                SamiEndingBossOverlay.CloseActive();
                 DifficultyHudPanel.ResetRecentChanges();
 
                 if (IsAuthoritativeHost() && TryGetContractState(evt.RunState, out ContractRunState? contracts) && contracts != null)
@@ -156,6 +178,7 @@ public static class Entry
                 ContractSelectionOverlay.ReopenPendingIfNeeded(evt.RunState);
                 CollectibleSelectionOverlay.CheckAndOpenForLocalPlayer(evt.RunState);
                 DifficultyHudPanel.RefreshActive();
+                SamiHudWidget.RefreshActive();
             }, true);
 
             RitsuLibFramework.SubscribeLifecycle<RunEndedEvent>(_ =>
@@ -166,11 +189,27 @@ public static class Entry
                 ContractCodexOverlay.CloseActive();
                 PlayerStatsOverlay.CloseActive();
                 AbyssProtocolRouletteOverlay.CloseActive();
+                SamiFoldartalOverlay.CloseActive();
+                SamiEndingBossOverlay.CloseActive();
+                SamiVisualsAndMapOverlay.CancelMapTargetingMode();
             }, true);
 
-            RitsuLibFramework.SubscribeLifecycle<MapGeneratedEvent>(_ =>
+            RitsuLibFramework.SubscribeLifecycle<MapGeneratedEvent>(evt =>
             {
+                if (IsAuthoritativeHost() && evt.RunState is RunState concreteRun &&
+                    TryGetContractState(concreteRun, out ContractRunState? contracts) && contracts != null &&
+                    contracts.Sami.Enabled)
+                {
+                    ContractState.Modify(concreteRun, s =>
+                    {
+                        int seed = HashCode.Combine(concreteRun.Rng.StringSeed, concreteRun.CurrentActIndex, s.Sami.CollapseValue, "dominion");
+                        SamiCollapseEngine.EnsureDominionMapCoords(s.Sami, concreteRun.Map, concreteRun.CurrentActIndex, concreteRun.CurrentMapCoord?.row ?? -1, seed);
+                    });
+                    ContractMultiplayerSync.BroadcastFromHost(GetOrCreateContractState(concreteRun));
+                }
+                SamiVisualsAndMapOverlay.RefreshMapDominionVisuals();
                 DifficultyHudPanel.RefreshActive();
+                SamiHudWidget.RefreshActive();
             }, true);
 
             RitsuLibFramework.SubscribeLifecycle<RunSavedDataPreparingEvent>(evt =>
@@ -195,6 +234,7 @@ public static class Entry
             ContractMultiplayerSync.Register();
             DifficultyPanel.Register();
             DifficultyHudPanel.Register();
+            SamiHudWidget.Register();
             ContractSettlementPanel.Register();
 
             var harmony = new Harmony(ModId);

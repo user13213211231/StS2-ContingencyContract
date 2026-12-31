@@ -56,6 +56,11 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
     private bool _sharingPhalanxBlock;
     private int _exhaustTriggerCounter;
     private bool _playerTurnActive;
+    private readonly Dictionary<ulong, int> _cardsPlayedThisTurn = new();
+    private readonly HashSet<ulong> _pressureReleaseUsedThisTurn = new();
+    private readonly HashSet<ulong> _handOfReturnUsedThisCombat = new();
+    private readonly HashSet<uint> _supercriticalShieldedEnemyIds = new();
+    private bool _emotionalEntitySpawnedThisCombat;
 
     private static readonly MethodInfo? GenericApplyManyMethod =
         typeof(PowerCmd)
@@ -86,6 +91,12 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         MechaLockdownCardTracker.Clear();
         MultiHitOverloadTracker.Clear();
         CommsJamRelayPatch.Reset();
+        SamiCardEffectTracker.Clear();
+        _instance._cardsPlayedThisTurn.Clear();
+        _instance._pressureReleaseUsedThisTurn.Clear();
+        _instance._handOfReturnUsedThisCombat.Clear();
+        _instance._supercriticalShieldedEnemyIds.Clear();
+        _instance._emotionalEntitySpawnedThisCombat = false;
         _instance._skillBoostReadyPlayers.Clear();
         _instance._attacksPlayedThisCombat.Clear();
         _instance._powersPlayedThisCombat.Clear();
@@ -117,6 +128,53 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         _strategicDispatchRewardedThisTurn.Clear();
         _highCostTriggeredThisTurn.Clear();
         _avengerHitsThisTurn.Clear();
+        _cardsPlayedThisTurn.Clear();
+        _pressureReleaseUsedThisTurn.Clear();
+    }
+
+    /// <summary>
+    /// 同步「趨同性消耗／缺失」的最大生命上限扣除與回補（坍縮值下降時 1:1 回補生命上限！）。
+    /// </summary>
+    public static async Task SyncConvergenceMaxHpAsync(RunState runState)
+    {
+        if (!Entry.TryGetContractState(runState, out ContractRunState? contracts) || contracts == null || !contracts.Sami.Enabled)
+        {
+            return;
+        }
+
+        int desiredLoss = SamiCollapseEngine.CalculateDesiredConvergenceMaxHpLoss(contracts.Sami);
+        int appliedLoss = contracts.Sami.ConvergenceAppliedMaxHpLoss;
+        int delta = desiredLoss - appliedLoss;
+        if (delta == 0) return;
+
+        ContractRewardExecutor.IsGrantingReward = true;
+        try
+        {
+            foreach (Player p in runState.Players)
+            {
+                if (!p.Creature.IsAlive) continue;
+                if (delta > 0)
+                {
+                    int minFloor = Math.Max(10, p.Creature.MaxHp / 5);
+                    int nextMax = Math.Max(minFloor, p.Creature.MaxHp - delta);
+                    p.Creature.SetMaxHpInternal(nextMax);
+                    if (p.Creature.CurrentHp > nextMax)
+                    {
+                        p.Creature.SetCurrentHpInternal(nextMax);
+                    }
+                }
+                else
+                {
+                    await CreatureCmd.GainMaxHp(p.Creature, -delta);
+                }
+            }
+
+            Entry.ContractState.Modify(runState, s => s.Sami.ConvergenceAppliedMaxHpLoss = desiredLoss);
+        }
+        finally
+        {
+            ContractRewardExecutor.IsGrantingReward = false;
+        }
     }
 
     private static bool IsEliteOrBossCombat(IRunState? runState) =>
@@ -215,6 +273,13 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
             ? 1m
             : config.GetAttackMultiplier(runState.CurrentActIndex, extraAtk);
 
+        // 密文板「捕獵」：目標戰鬥敵方攻擊額外 +15%
+        if (contracts != null && contracts.Sami.Enabled &&
+            SamiCollapseEngine.HasActiveFoldartalEffect(contracts.Sami, "totem_b_e3", out _))
+        {
+            baseMult *= 1.15m;
+        }
+
         // 多人「獵殺標記」：集火單一目標時 = 原傷 × 目前存活玩家人數 × 協議削弱係數（0.80 / 0.90）
         int huntAlivePlayers = GetFocusHuntAlivePlayerCount(target, contracts);
         if (huntAlivePlayers >= 2 && contracts != null)
@@ -297,7 +362,28 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 {
                     mult *= (1m + col.EliteBossDamageBonusFraction);
                 }
+
+                // 范式中和儀：每階生效坍縮範式 +8% 攻擊
+                if (col.SamiBonusPerParadigmFraction > 0m && contracts.Sami.Enabled)
+                {
+                    int totalLv = SamiCollapseEngine.GetTotalParadigmLevels(contracts.Sami);
+                    if (totalLv > 0) mult *= (1m + (col.SamiBonusPerParadigmFraction * totalLv));
+                }
+
+                // 潰決之手：攻擊生命 ≤50% 敵人 +30% 傷害
+                if (col.LowHpTargetBonusDamageFraction > 0m &&
+                    target != null && target.MaxHp > 0 && target.CurrentHp * 2 <= target.MaxHp)
+                {
+                    mult *= (1m + col.LowHpTargetBonusDamageFraction);
+                }
             }
+        }
+
+        // 密文板「歌唱」：目標戰鬥全隊攻擊 +25%
+        if (contracts != null && contracts.Sami.Enabled &&
+            SamiCollapseEngine.HasActiveFoldartalEffect(contracts.Sami, "totem_r_e1", out _))
+        {
+            mult *= 1.25m;
         }
 
         if (contracts != null && contracts.EnemyAttackDamageTakenMultiplier != 1m)
@@ -365,7 +451,9 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         {
             if (props.HasFlag(ValueProp.Move) && !props.HasFlag(ValueProp.Unblockable))
             {
-                return GetEffectivePlayerAttackMultiplier(config, contracts, dealer, target, dealer.CombatState ?? CurrentCombatState);
+                decimal m = GetEffectivePlayerAttackMultiplier(config, contracts, dealer, target, dealer.CombatState ?? CurrentCombatState);
+                // （坍縮範式已移除所有正面收益，去量化僅保留加費效果）
+                return m;
             }
 
             // 非攻擊傷害加成：環境：腐蝕氣體（+35%）、物理／法術防護與收藏品「璀璨悲泣」（+20%）
@@ -491,7 +579,24 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
 
         if (target?.Side == CombatSide.Player)
         {
-            return GetEffectivePlayerBlockMultiplier(config, contracts, target);
+            decimal blkMult = GetEffectivePlayerBlockMultiplier(config, contracts, target);
+            if (contracts != null && contracts.Sami.Enabled)
+            {
+                if (SamiCollapseEngine.HasActiveFoldartalEffect(contracts.Sami, "totem_r_e2", out _))
+                {
+                    blkMult *= 1.30m;
+                }
+                if (target.Player != null)
+                {
+                    CollectibleAggregate pCol = contracts.GetPlayerCollectibles(target.Player.NetId);
+                    if (pCol.SamiBonusPerParadigmFraction > 0m)
+                    {
+                        int totalLv = SamiCollapseEngine.GetTotalParadigmLevels(contracts.Sami);
+                        if (totalLv > 0) blkMult *= (1m + (pCol.SamiBonusPerParadigmFraction * totalLv));
+                    }
+                }
+            }
+            return blkMult;
         }
 
         return 1m;
@@ -668,6 +773,8 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         {
             return;
         }
+
+        // 坍縮範式「氣壓異常 / 氣壓失序」已移除第 4 張牌正回饋，僅保留抽牌減少效果。
 
         // 目標：戰略調度 — 觸發單回合能力／技能上限當下，立刻回復能量並抽牌（每回合限 1 次）
         if ((contracts.StrategicDispatchTriggerEnergy > 0 || contracts.StrategicDispatchTriggerDraw > 0) &&
@@ -964,11 +1071,33 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         _contractBuffedEnemyIds.Clear();
         MechaLockdownCardTracker.Clear();
         MultiHitOverloadTracker.Clear();
+        SamiCardEffectTracker.Clear();
+        _handOfReturnUsedThisCombat.Clear();
+        _supercriticalShieldedEnemyIds.Clear();
+        _emotionalEntitySpawnedThisCombat = false;
         ResetTurnCardCounters();
 
         IRunState? runState = CurrentRunState;
         CombatState? combatState = CurrentCombatState;
         if (runState == null || combatState == null) return;
+
+        // 若隊伍剛踏入已烙印密文板的地圖節點且尚未於 AfterRoomEntered 消費，於開戰前立刻消費並套用！
+        if (runState is RunState concretePreCombat &&
+            Entry.IsAuthoritativeHost() &&
+            concretePreCombat.CurrentMapCoord is { } preCoord &&
+            Entry.TryGetContractState(concretePreCombat, out ContractRunState? preContracts) &&
+            preContracts is { Sami.Enabled: true })
+        {
+            List<string> preStamps = [];
+            Entry.ContractState.Modify(concretePreCombat, st =>
+            {
+                preStamps = SamiCollapseEngine.ConsumeDeclaredNodeEffects(st.Sami, preCoord);
+            });
+            if (preStamps.Count > 0)
+            {
+                await SamiFoldartalOverlay.ApplyMapNodeFoldartalStampsAsync(concretePreCombat, preStamps);
+            }
+        }
 
         Entry.TryGetRunConfig(runState, out DifficultyRunConfig config);
         Entry.TryGetContractState(runState, out ContractRunState? contracts);
@@ -1036,6 +1165,92 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
             {
                 Creature frostTarget = PickCoreEnemy(0x9C13);
                 await PowerCmd.Apply<FrostNovaPower>(choiceContext, frostTarget, contracts.FrostNovaSingleTargetBlock, null, null);
+            }
+
+            // === ❄️ 銀凇止境 DLC：四大結局 Boss 終極協議（若正在直面對應本尊 Boss 則避免重複疊加同一狀態） ===
+            bool isFightingSamiWillBoss = enemies.Any(e => e.Monster is SamiWillBossMonster);
+            if (contracts.SamiWillActive && !isFightingSamiWillBoss)
+            {
+                Creature willTarget = PickCoreEnemy(0x1A41);
+                int amt = contracts.Sami.IsAlterSigned(SamiDlcCatalog.ApexSamiWillId) ? 2 : 1;
+                await PowerCmd.Apply<SamiWillIceWallPower>(choiceContext, willTarget, amt, null, null);
+            }
+
+            if (contracts.SamiEntropyActive)
+            {
+                Creature entTarget = PickCoreEnemy(0x2B52);
+                bool alter = contracts.Sami.IsAlterSigned(SamiDlcCatalog.ApexSamiEntropyId);
+                await PowerCmd.Apply<SamiEntropyTreeScarPower>(choiceContext, entTarget, alter ? 2 : 1, null, null);
+                await PowerCmd.Apply<StrengthPower>(choiceContext, entTarget, alter ? 4 : 2, null, null);
+                await CreatureCmd.GainBlock(entTarget, (alter ? 30 : 20) * playerCount, ValueProp.Unpowered, null, fast: true);
+            }
+
+            if (contracts.SamiGardenerActive)
+            {
+                Creature garTarget = PickCoreEnemy(0x3C63);
+                bool alter = contracts.Sami.IsAlterSigned(SamiDlcCatalog.ApexSamiGardenerId);
+                int barrierStacks = SamiCollapseEngine.GetGardenerBarrierStacks(playerCount, alter);
+                SamiGardenerBarrierPower? bar = await PowerCmd.Apply<SamiGardenerBarrierPower>(choiceContext, garTarget, barrierStacks, null, null);
+                if (bar != null)
+                {
+                    bar.IsAlterVariant = alter;
+                }
+            }
+
+            if (contracts.SamiSandsActive)
+            {
+                bool alter = contracts.Sami.IsAlterSigned(SamiDlcCatalog.ApexSamiSandsId);
+                Creature king1 = PickCoreEnemy(0x4D74);
+                await PowerCmd.Apply<SamiSandsTwinKingPower>(choiceContext, king1, alter ? 3 : 1, null, null);
+                if (enemies.Count >= 2)
+                {
+                    Creature king2 = PickCoreEnemy(0x5E85);
+                    if (king2 != king1)
+                    {
+                        await PowerCmd.Apply<SamiSandsTwinKingPower>(choiceContext, king2, alter ? 4 : 2, null, null);
+                    }
+                }
+            }
+
+            // === ❄️ 銀凇止境 DLC：坍縮範式開戰機制（情緒實體機率突變、非線性加速、捕獵密文） ===
+            if (contracts.Sami.Enabled)
+            {
+                int emoLv = contracts.Sami.GetParadigmLevel(SamiDlcCatalog.ParadigmEmotional);
+                if (emoLv > 0)
+                {
+                    int chance = emoLv >= 2 ? 15 : 10;
+                    var emoRng = new Random(HashCode.Combine(runState.Rng.StringSeed, runState.TotalFloor, enemies.Count, "sami_emo"));
+                    foreach (Creature enemy in enemies)
+                    {
+                        if (emoRng.Next(100) < chance)
+                        {
+                            decimal hpMult = emoLv >= 2 ? 1.70m : 1.45m;
+                            int boostedMax = Math.Max(enemy.MaxHp + 1, (int)DifficultyMath.RoundAwayFromZero(enemy.MaxHp * hpMult));
+                            enemy.SetMaxHpInternal(boostedMax);
+                            enemy.SetCurrentHpInternal(boostedMax);
+                            await PowerCmd.Apply<StrengthPower>(choiceContext, enemy, emoLv >= 2 ? 2 : 1, null, null);
+                            await PowerCmd.Apply<SamiEmotionalEntityPower>(choiceContext, enemy, emoLv, null, null);
+                            _emotionalEntitySpawnedThisCombat = true;
+                            break; // 每場戰鬥最多出現 1 隻情緒／恐怖實體
+                        }
+                    }
+                }
+
+                int nlLv = contracts.Sami.GetParadigmLevel(SamiDlcCatalog.ParadigmNonlinear);
+                if (nlLv > 0)
+                {
+                    await PowerCmd.Apply<SamiNonlinearAccelPower>(choiceContext, enemies, nlLv, null, null);
+                }
+
+                if (SamiCollapseEngine.HasActiveFoldartalEffect(contracts.Sami, "totem_b_e3", out _))
+                {
+                    foreach (Creature enemy in enemies)
+                    {
+                        int boosted = Math.Max(enemy.MaxHp + 1, (int)DifficultyMath.RoundAwayFromZero(enemy.MaxHp * 1.15m));
+                        enemy.SetMaxHpInternal(boosted);
+                        enemy.SetCurrentHpInternal(boosted);
+                    }
+                }
             }
 
             if (contracts.PatriotMarchSingleTargetPercent > 0)
@@ -1275,8 +1490,90 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                         bd?.ResetInitialDisplay();
                     }
 
+                    // === ❄️ 銀凇止境 DLC 藏品開戰效果（活木甲 / 烏薩斯斷刃 / 安瑪的愛） ===
+                    if (col.CombatStartMaxHpBlockFraction > 0m)
+                    {
+                        int woodBlk = Math.Max(1, (int)DifficultyMath.RoundAwayFromZero(p.MaxHp * col.CombatStartMaxHpBlockFraction));
+                        await CreatureCmd.GainBlock(p, woodBlk, ValueProp.Unpowered, null, fast: true);
+                    }
+
+                    if (col.SamiStrengthPerParadigm > 0 && contracts.Sami.Enabled)
+                    {
+                        int totalParaLv = SamiCollapseEngine.GetTotalParadigmLevels(contracts.Sami);
+                        if (totalParaLv > 0)
+                        {
+                            await PowerCmd.Apply<StrengthPower>(choiceContext, p, col.SamiStrengthPerParadigm * totalParaLv, null, null);
+                        }
+                    }
+
+                    if (col.HasAnmaWonder)
+                    {
+                        int roll = Math.Abs(HashCode.Combine(runState.Rng.StringSeed, runState.TotalFloor, p.Player.NetId, "anma")) % 4;
+                        switch (roll)
+                        {
+                            case 0:
+                                await PlayerCmd.GainEnergy(1m, p.Player);
+                                break;
+                            case 1:
+                                if (enemies.Count > 0) await PowerCmd.Apply<VulnerablePower>(choiceContext, enemies, 2, p, null);
+                                break;
+                            case 2:
+                                await CreatureCmd.GainBlock(p, 18m, ValueProp.Unpowered, null, fast: true);
+                                break;
+                            default:
+                                await PlayerCmd.GainGold(20m, p.Player);
+                                break;
+                        }
+                    }
+
                     maxStartVuln = Math.Max(maxStartVuln, col.CombatStartEnemyVulnerable);
                     maxStartWeak = Math.Max(maxStartWeak, col.CombatStartEnemyWeak);
+                }
+
+                // === ❄️ 銀凇止境 DLC 玩家側開戰機制（地圖國度節點、觸發性損傷、趨同護甲、密文板增益） ===
+                if (contracts.Sami.Enabled)
+                {
+                    int domLv = contracts.Sami.GetParadigmLevel(SamiDlcCatalog.ParadigmDominion);
+                    if (domLv > 0 &&
+                        runState.CurrentMapCoord is { } mapCoord &&
+                        contracts.Sami.IsDominionCoord(mapCoord.col, mapCoord.row))
+                    {
+                        foreach (Creature p in players)
+                        {
+                            await PowerCmd.Apply<SamiDominionHandPower>(choiceContext, p, domLv, null, null);
+                        }
+                    }
+
+                    int trigLv = contracts.Sami.GetParadigmLevel(SamiDlcCatalog.ParadigmTriggerInjury);
+                    if (trigLv > 0)
+                    {
+                        decimal lossFrac = trigLv >= 2 ? 0.10m : 0.05m;
+                        foreach (Creature p in players)
+                        {
+                            int loss = Math.Min(Math.Max(0, p.CurrentHp - 1), Math.Max(1, (int)DifficultyMath.RoundAwayFromZero(p.CurrentHp * lossFrac)));
+                            if (loss > 0)
+                            {
+                                p.SetCurrentHpInternal(Math.Max(1, p.CurrentHp - loss));
+                            }
+                        }
+                    }
+
+                    if (SamiCollapseEngine.HasActiveFoldartalEffect(contracts.Sami, "totem_r_e1", out bool singSyn) && singSyn)
+                    {
+                        foreach (Creature p in players)
+                        {
+                            if (p.Player != null) await PlayerCmd.GainEnergy(1m, p.Player);
+                        }
+                    }
+
+                    if (SamiCollapseEngine.HasActiveFoldartalEffect(contracts.Sami, "totem_r_e2", out bool silSyn))
+                    {
+                        foreach (Creature p in players)
+                        {
+                            await CreatureCmd.GainBlock(p, 15m, ValueProp.Unpowered, null, fast: true);
+                            if (silSyn) await PowerCmd.Apply<ArtifactPower>(choiceContext, p, 2, null, null);
+                        }
+                    }
                 }
 
                 if (enemies.Count > 0)
@@ -1334,6 +1631,10 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         MechaLockdownCardTracker.Clear();
         MultiHitOverloadTracker.Clear();
         CommsJamRelayPatch.Reset();
+        SamiCardEffectTracker.Clear();
+        _handOfReturnUsedThisCombat.Clear();
+        bool emotionalSpawned = _emotionalEntitySpawnedThisCombat;
+        _emotionalEntitySpawnedThisCombat = false;
         _playerTurnActive = false;
         ResetTurnCardCounters();
 
@@ -1357,6 +1658,11 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                                 s.AbyssFinalBossInProgress = false;
                                 s.AbyssFinalBossCompleted = true;
                             }
+                            if (s.Sami.EndingBossInProgress)
+                            {
+                                s.Sami.EndingBossInProgress = false;
+                                s.Sami.EndingBossCompleted = true;
+                            }
                             break;
                         case RoomType.Elite:
                             s.EliteCombatWins++;
@@ -1375,6 +1681,36 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
             int sharedGold = contracts.NutritiousVictoryGold + contracts.VictoryBonusGold + (allSurvived ? contracts.SurvivalVictoryBonusGold : 0);
             int sharedMaxHp = contracts.NutritiousVictoryMaxHp;
 
+            // === ❄️ 銀凇止境 DLC 戰勝結算（捕獵密文、掉落新密文板、消耗戰鬥密文次數） ===
+            bool huntSyn = false;
+            bool huntActive = contracts.Sami.Enabled && SamiCollapseEngine.HasActiveFoldartalEffect(contracts.Sami, "totem_b_e3", out huntSyn);
+            if (contracts.Sami.Enabled)
+            {
+                _ = emotionalSpawned;
+                if (huntActive)
+                {
+                    sharedGold += 45;
+                }
+
+                if (runState is RunState concreteSamiWin && Entry.IsAuthoritativeHost())
+                {
+                    Entry.ContractState.Modify(concreteSamiWin, s =>
+                    {
+                        if (huntActive) s.BonusCollectiblePicks++;
+                        SamiCollapseEngine.ConsumeBattleFoldartalCharges(s.Sami);
+                        int dropSeed = HashCode.Combine(concreteSamiWin.Rng.StringSeed, "foldartal_drop", concreteSamiWin.TotalFloor, s.Sami.OwnedFoldartals.Count);
+                        bool guarantee = room.RoomType is RoomType.Elite or RoomType.Boss;
+                        if (guarantee || (new Random(dropSeed).Next(100) < 35))
+                        {
+                            SamiCollapseEngine.GrantRandomFoldartal(s.Sami, dropSeed ^ 0x51A7);
+                        }
+                    });
+                    ContractMultiplayerSync.BroadcastFromHost(Entry.GetOrCreateContractState(concreteSamiWin));
+                }
+            }
+
+            int totalSamiParaLevels = contracts.Sami.Enabled ? SamiCollapseEngine.GetTotalParadigmLevels(contracts.Sami) : 0;
+
             ContractRewardExecutor.IsGrantingReward = true;
             try
             {
@@ -1384,8 +1720,12 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                     int eliteBossHeal = (room.RoomType is RoomType.Elite or RoomType.Boss && col.EliteBossVictoryHealFraction > 0m)
                         ? Math.Max(1, (int)DifficultyMath.RoundAwayFromZero(player.Creature.MaxHp * col.EliteBossVictoryHealFraction))
                         : 0;
-                    int totalHeal = sharedHeal + col.VictoryHeal + eliteBossHeal;
-                    int totalGold = sharedGold + col.VictoryGold;
+                    int huntHeal = (huntActive && huntSyn)
+                        ? Math.Max(1, (int)DifficultyMath.RoundAwayFromZero(player.Creature.MaxHp * 0.15m))
+                        : 0;
+                    int ursusGold = totalSamiParaLevels > 0 ? col.SamiVictoryGoldPerParadigm * totalSamiParaLevels : 0;
+                    int totalHeal = sharedHeal + col.VictoryHeal + eliteBossHeal + huntHeal;
+                    int totalGold = sharedGold + col.VictoryGold + ursusGold;
 
                     if (sharedMaxHp > 0 && player.Creature.IsAlive)
                     {
@@ -1423,9 +1763,46 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         CombatState? combatState = CurrentCombatState;
         if (runState == null || combatState == null) return;
 
-        if (!Entry.TryGetContractState(runState, out ContractRunState? contracts) ||
-            contracts == null ||
-            contracts.RuggedTerrainPerTurn <= 0)
+        if (!Entry.TryGetContractState(runState, out ContractRunState? contracts) || contracts == null)
+        {
+            return;
+        }
+
+        // === ❄️ 藏品「永夜的窺視」：每回合開始固定流失 2 血（不致死） ===
+        CollectibleAggregate turnCol = contracts.GetPlayerCollectibles(player.NetId);
+        if (turnCol.TurnStartSelfHpLoss > 0 && player.Creature.CurrentHp > 1)
+        {
+            int nextHp = Math.Max(1, player.Creature.CurrentHp - turnCol.TurnStartSelfHpLoss);
+            player.Creature.SetCurrentHpInternal(nextHp);
+        }
+
+        // === ❄️ 坍縮範式「去量化 / 去量深化」：每回合隨機使手牌中 1 / 2 張牌本回合費用 +1（封頂 3 費，無正回饋） ===
+        if (contracts.Sami.Enabled)
+        {
+            int dqLv = contracts.Sami.GetParadigmLevel(SamiDlcCatalog.ParadigmDequantization);
+            SamiCardEffectTracker.ClearDequantForPlayer(player.NetId);
+            if (dqLv > 0 && player.PlayerCombatState?.Hand != null)
+            {
+                List<CardModel> handCards = player.PlayerCombatState.Hand.Cards
+                    .Where(c => c != null && c.IsMutable && !c.EnergyCost.CostsX && c.EnergyCost.GetResolved() >= 0 && c.EnergyCost.GetResolved() < 3)
+                    .ToList();
+                if (handCards.Count > 0)
+                {
+                    var rng = new Random(HashCode.Combine(runState.Rng.StringSeed, player.NetId, combatState.RoundNumber, handCards.Count, "sami_dq"));
+                    int upCount = Math.Min(handCards.Count, dqLv >= 2 ? 2 : 1);
+                    var shuffled = handCards.OrderBy(_ => rng.Next()).ToList();
+                    for (int i = 0; i < upCount; i++)
+                    {
+                        CardModel c = shuffled[i];
+                        int cur = c.EnergyCost.GetResolved();
+                        c.EnergyCost.SetThisTurn(Math.Min(3, cur + 1), false);
+                        SamiCardEffectTracker.MarkDequant(c, raised: true);
+                    }
+                }
+            }
+        }
+
+        if (contracts.RuggedTerrainPerTurn <= 0)
         {
             return;
         }
@@ -1946,6 +2323,11 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 int remainingEnergy = p.Player.PlayerCombatState?.Energy ?? 0;
 
                 CollectibleAggregate col = contracts.GetPlayerCollectibles(p.Player.NetId);
+                if (col.TurnEndHeal > 0)
+                {
+                    await CreatureCmd.Heal(p, col.TurnEndHeal);
+                }
+
                 if (col.UnspentEnergyToBlock > 0 && remainingEnergy > 0)
                 {
                     decimal gain = remainingEnergy * col.UnspentEnergyToBlock;
@@ -2082,11 +2464,11 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
 
         if (contracts.LastLinePenaltyStrength <= 0 && contracts.LastLinePenaltyBlock <= 0)
         {
-            return;
+            goto SamiCollapseHitTrack;
         }
 
         var aliveEnemies = combatState.HittableEnemies.Where(e => e.IsAlive).ToList();
-        if (aliveEnemies.Count == 0) return;
+        if (aliveEnemies.Count == 0) goto SamiCollapseHitTrack;
 
         if (contracts.LastLinePenaltyStrength > 0)
         {
@@ -2101,6 +2483,105 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
             {
                 await CreatureCmd.GainBlock(enemy, gain, ValueProp.Unpowered, null, fast: true);
             }
+        }
+
+    SamiCollapseHitTrack:
+        // 【異格】目標：赤紅鋒刃 — 敵方造成破甲傷害時額外附加 1 層易傷！
+        if (contracts.Sami.IsAlterSigned("enemy_start_str") && target.IsAlive)
+        {
+            await PowerCmd.Apply<VulnerablePower>(choiceContext, target, 1, dealer, null);
+        }
+
+        // === ❄️ 探索者的銀凇止境：戰鬥中承受破甲損血累計計數 → 達標自動推進坍縮值 +1 與抽取範式！ ===
+        if (contracts.Sami.Enabled && runState is RunState concreteSamiHit && Entry.IsAuthoritativeHost())
+        {
+            SamiCollapseTransition? tr = null;
+            Entry.ContractState.Modify(concreteSamiHit, s =>
+            {
+                int seed = HashCode.Combine(concreteSamiHit.Rng.StringSeed, concreteSamiHit.TotalFloor, s.Sami.CollapseValue, s.Sami.DamageHitCounter, "hit_collapse");
+                tr = SamiCollapseEngine.RecordPlayerUnblockedHit(s.Sami, concreteSamiHit.Players.Count, seed);
+                if (tr != null && s.Sami.HasParadigm(SamiDlcCatalog.ParadigmDominion))
+                {
+                    SamiCollapseEngine.EnsureDominionMapCoords(s.Sami, concreteSamiHit.Map, concreteSamiHit.CurrentActIndex, concreteSamiHit.CurrentMapCoord?.row ?? -1, seed ^ 0x3A21);
+                }
+            });
+
+            if (tr != null)
+            {
+                ContractMultiplayerSync.BroadcastFromHost(Entry.GetOrCreateContractState(concreteSamiHit));
+                await SyncConvergenceMaxHpAsync(concreteSamiHit);
+                SamiVisualsAndMapOverlay.PlayCollapseTransitionAnimation(tr);
+                SamiVisualsAndMapOverlay.RefreshMapDominionVisuals();
+                DifficultyHudPanel.RefreshActive();
+            }
+        }
+    }
+
+    // === ❄️ 藏品「潰決之手」（≤15% 生命非 Boss 斬殺）與「復還之手」（首次致命傷鎖血回 35% 血＋15 甲） ===
+    public override async Task AfterDamageGiven(
+        PlayerChoiceContext choiceContext,
+        Creature? dealer,
+        DamageResult result,
+        ValueProp props,
+        Creature target,
+        CardModel? cardSource)
+    {
+        if (dealer?.Side != CombatSide.Player || target?.Side != CombatSide.Enemy || !target.IsAlive || target.MaxHp <= 0)
+        {
+            return;
+        }
+
+        Player? owner = ResolveOwningPlayer(dealer);
+        IRunState? runState = owner?.RunState ?? CurrentRunState;
+        if (owner == null || runState == null) return;
+        if (runState.CurrentRoom is CombatRoom cr && cr.RoomType == RoomType.Boss) return;
+
+        if (!Entry.TryGetContractState(runState, out ContractRunState? contracts) || contracts == null) return;
+
+        // 【異格】源石環境：超臨界活性 — 敵人首次跌破 50% 血量時立刻獲得 10×人數 護甲！
+        if (contracts.Sami.IsAlterSigned("enemy_hp") &&
+            target.CurrentHp * 2 <= target.MaxHp &&
+            target.CombatId.HasValue &&
+            _supercriticalShieldedEnemyIds.Add(target.CombatId.Value))
+        {
+            int pCount = Math.Max(1, runState.Players.Count);
+            await CreatureCmd.GainBlock(target, 10 * pCount, ValueProp.Unpowered, null, fast: true);
+        }
+
+        CollectibleAggregate col = contracts.GetPlayerCollectibles(owner.NetId);
+        if (col.ExecuteNonBossHpFraction > 0m && target.CurrentHp <= target.MaxHp * col.ExecuteNonBossHpFraction)
+        {
+            await CreatureCmd.Kill(target);
+        }
+    }
+
+    public override bool ShouldDieLate(Creature creature)
+    {
+        if (creature == null || !creature.IsPlayer || creature.IsPet || creature.Player == null) return true;
+        IRunState? runState = creature.Player.RunState ?? CurrentRunState;
+        if (runState == null || !Entry.TryGetContractState(runState, out ContractRunState? contracts) || contracts == null) return true;
+
+        CollectibleAggregate col = contracts.GetPlayerCollectibles(creature.Player.NetId);
+        if (col.CheatDeathHealFraction > 0m && !_handOfReturnUsedThisCombat.Contains(creature.Player.NetId))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    public override async Task AfterPreventingDeath(Creature creature)
+    {
+        if (creature == null || !creature.IsPlayer || creature.IsPet || creature.Player == null) return;
+        IRunState? runState = creature.Player.RunState ?? CurrentRunState;
+        if (runState == null || !Entry.TryGetContractState(runState, out ContractRunState? contracts) || contracts == null) return;
+
+        CollectibleAggregate col = contracts.GetPlayerCollectibles(creature.Player.NetId);
+        if (col.CheatDeathHealFraction > 0m && _handOfReturnUsedThisCombat.Add(creature.Player.NetId))
+        {
+            int healAmt = Math.Max(1, (int)DifficultyMath.RoundAwayFromZero(creature.MaxHp * col.CheatDeathHealFraction));
+            creature.SetCurrentHpInternal(Math.Min(creature.MaxHp, Math.Max(1, healAmt)));
+            await CreatureCmd.GainBlock(creature, 15m, ValueProp.Unpowered, null, fast: true);
         }
     }
 
@@ -2151,6 +2632,22 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
             if (kingFirstDraw > 0 && roundNum == 1)
             {
                 result += kingFirstDraw;
+            }
+
+            // ❄️ 藏品「永夜的窺視」：每回合額外抽 1 張牌
+            if (col.EveryTurnExtraDraw > 0)
+            {
+                result += col.EveryTurnExtraDraw;
+            }
+
+            // ❄️ 銀凇止境 DLC 坍縮範式抽牌調整（氣壓異常每第 3 回合／氣壓失序每偶數回合少抽 1 牌，無正回饋）
+            if (contracts.Sami.Enabled)
+            {
+                int pressLv = contracts.Sami.GetParadigmLevel(SamiDlcCatalog.ParadigmPressure);
+                if ((pressLv == 1 && roundNum >= 3 && roundNum % 3 == 0) || (pressLv >= 2 && roundNum >= 2 && roundNum % 2 == 0))
+                {
+                    result = Math.Max(3m, result - 1m);
+                }
             }
 
             if (col.EarlyTwoTurnsDrawBonus > 0 && (roundNum == 1 || roundNum == 2))
@@ -2230,6 +2727,10 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         }
 
         decimal mult = contracts.GoldMultiplier * contracts.GetPlayerCollectibles(player.NetId).GoldGainMultiplier;
+        if (contracts.Sami.Enabled && SamiCollapseEngine.HasActiveFoldartalEffect(contracts.Sami, "totem_g_e5", out _))
+        {
+            mult *= 2.0m;
+        }
         if (mult == 1m) return amount;
         return Math.Max(0m, DifficultyMath.RoundAwayFromZero(amount * mult));
     }
@@ -2308,6 +2809,46 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 finally
                 {
                     ContractRewardExecutor.IsGrantingReward = false;
+                }
+            }
+
+            // === ❄️ 探索者的銀凇止境 DLC：取消地圖選點殘留、觸發踏入節點已烙印的密文板、並推進樓層坍縮 ===
+            SamiVisualsAndMapOverlay.CancelMapTargetingMode();
+            if (Entry.IsAuthoritativeHost() &&
+                Entry.TryGetContractState(runState, out ContractRunState? samiState) &&
+                samiState != null &&
+                samiState.Sami.Enabled)
+            {
+                if (runState.CurrentMapCoord is { } enteredCoord)
+                {
+                    List<string> nodeStamps = [];
+                    Entry.ContractState.Modify(runState, s =>
+                    {
+                        nodeStamps = SamiCollapseEngine.ConsumeDeclaredNodeEffects(s.Sami, enteredCoord);
+                    });
+                    if (nodeStamps.Count > 0)
+                    {
+                        await SamiFoldartalOverlay.ApplyMapNodeFoldartalStampsAsync(runState, nodeStamps);
+                    }
+                }
+
+                SamiCollapseTransition? floorTr = null;
+                Entry.ContractState.Modify(runState, s =>
+                {
+                    int seed = HashCode.Combine(runState.Rng.StringSeed, runState.TotalFloor, runState.CurrentActIndex, s.Sami.CollapseValue, "floor_collapse");
+                    floorTr = SamiCollapseEngine.ProcessFloorProgression(s.Sami, runState.TotalFloor, runState.CurrentActIndex, seed);
+                    if (s.Sami.HasParadigm(SamiDlcCatalog.ParadigmDominion))
+                    {
+                        SamiCollapseEngine.EnsureDominionMapCoords(s.Sami, runState.Map, runState.CurrentActIndex, runState.CurrentMapCoord?.row ?? -1, seed ^ 0x6F11);
+                    }
+                });
+
+                if (floorTr != null)
+                {
+                    ContractMultiplayerSync.BroadcastFromHost(Entry.GetOrCreateContractState(runState));
+                    await SyncConvergenceMaxHpAsync(runState);
+                    SamiVisualsAndMapOverlay.PlayCollapseTransitionAnimation(floorTr);
+                    SamiVisualsAndMapOverlay.RefreshMapDominionVisuals();
                 }
             }
 

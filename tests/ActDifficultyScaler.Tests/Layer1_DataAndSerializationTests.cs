@@ -25,8 +25,8 @@ public sealed class Layer1_DataAndSerializationTests
             Assert.True(familyIds.Add(family.FamilyId), $"重複的詞條家族 ID：{family.FamilyId}");
             Assert.NotEmpty(family.Tiers);
 
-            // Apex 旗標與分類必須一致
-            Assert.Equal(family.Category == ContractCategory.Apex, family.IsApex);
+            // Apex 旗標與分類必須一致（終極協議與 DLC 結局皆為唯一 Lv.3 壓軸協議）
+            Assert.Equal(family.Category is ContractCategory.Apex or ContractCategory.DlcEnding, family.IsApex);
 
             int prevRisk = -1;
             int prevScore = -1;

@@ -72,7 +72,7 @@ public static class CollectibleSelectionOverlay
 
         int seed = HashCode.Combine(runState.Rng.StringSeed, "collectible_offer", localNetId, pickIndex);
         var rng = new Random(seed);
-        List<string> offerIds = CollectibleCatalog.RollOffers(owned, rng, 3);
+        List<string> offerIds = CollectibleCatalog.RollOffers(owned, rng, 3, state.Sami.Enabled);
         if (offerIds.Count == 0)
         {
             return;

@@ -399,6 +399,7 @@ internal static class TacticalTheme
 
     private static readonly ContractCategory[] CategoryDisplayOrder =
     [
+        ContractCategory.DlcEnding,
         ContractCategory.Apex,
         ContractCategory.EnemyBuff,
         ContractCategory.PlayerLimit,
@@ -409,6 +410,7 @@ internal static class TacticalTheme
 
     public static Color GetCategoryColor(ContractCategory category) => category switch
     {
+        ContractCategory.DlcEnding => new Color(0.48f, 0.86f, 1.00f),
         ContractCategory.Apex => new Color(1.00f, 0.36f, 0.38f),
         ContractCategory.EnemyBuff => CrimsonBright,
         ContractCategory.PlayerLimit => new Color(0.95f, 0.72f, 0.34f),
@@ -420,6 +422,7 @@ internal static class TacticalTheme
 
     public static string GetCategoryLabel(ContractCategory category) => category switch
     {
+        ContractCategory.DlcEnding => "DLC 結局",
         ContractCategory.Apex => "終極協議",
         ContractCategory.EnemyBuff => "敵方強化",
         ContractCategory.PlayerLimit => "玩家限制",

@@ -5,6 +5,7 @@ namespace ActDifficultyScaler;
 
 public enum ContractCategory
 {
+    DlcEnding,
     Apex,
     EnemyBuff,
     PlayerLimit,
@@ -166,6 +167,12 @@ public sealed record ContractEffectSpec
     /// <summary>愛國者：行軍姿態 — 單一核心敵人開戰擁 75% 免傷（每次受擊降 15%，每回合回升 15%）；半血後解除免傷轉毀滅姿態（+4 力、+25% 攻擊）。</summary>
     public int PatriotMarchSingleTargetPercent { get; init; }
 
+    // === 探索者的銀凇止境 DLC：四大結局 Boss 終極協議 ===
+    public bool SamiWillActive { get; init; }
+    public bool SamiEntropyActive { get; init; }
+    public bool SamiGardenerActive { get; init; }
+    public bool SamiSandsActive { get; init; }
+
     /// <summary>目標：薩卡茲哨兵 — 多怪戰指定 1 隻敵人為哨兵，受傷未死立刻拉響警報令全體敵人獲力量與護甲。</summary>
     public int SarkazSentinelStrength { get; init; }
     public int SarkazSentinelBlock { get; init; }
@@ -302,6 +309,7 @@ public sealed record ContractDefinition(
 {
     public string CategoryLabel => Category switch
     {
+        ContractCategory.DlcEnding => "DLC 結局",
         ContractCategory.Apex => "終極協議",
         ContractCategory.EnemyBuff => "敵方強化",
         ContractCategory.PlayerLimit => "玩家限制",
@@ -329,10 +337,12 @@ public sealed record ContractFamily(
     string? PreviewIconFile = null,
     bool MultiplayerOnly = false,
     bool IsApex = false,
-    ContractOriginKind OriginKind = ContractOriginKind.OfficialArknights)
+    ContractOriginKind OriginKind = ContractOriginKind.OfficialArknights,
+    bool SamiDlcOnly = false)
 {
     public string CategoryLabel => Category switch
     {
+        ContractCategory.DlcEnding => "DLC 結局",
         ContractCategory.Apex => "終極協議",
         ContractCategory.EnemyBuff => "敵方強化",
         ContractCategory.PlayerLimit => "玩家限制",
@@ -550,6 +560,43 @@ public static class ContractCatalog
                 new ContractSignupReward { RandomRelics = 1, Gold = 120 })
         ], PreviewIconFile: "power_patriot.png", IsApex: true),
 
+        // === 0.5 銀凇止境 DLC 獨立類別【DLC 結局】：薩米四大結局（每局僅能觸發 1 個，原版結局名） ===
+        BuildFamily(SamiDlcCatalog.ApexSamiWillId, "薩米的意志：巍峨銀凇", "❄️ 銀凇止境 DLC（每局唯一結局）：核心敵人每回合施加寒冷，半血展開 2 回合 45% 減傷冰壁，崩解時強制暈眩 1 回合＋2 易傷（不受絕境抹除）", ContractCategory.DlcEnding,
+        [
+            Tier("apex_sami_will_3", SamiDlcCatalog.ApexSamiWillId, "薩米的意志：巍峨銀凇",
+                "全體敵人最大生命 +25%，並於每場戰鬥指定 1 隻核心敵人獲得【巍峨銀凇】：每回合結束對全體玩家施加 1 層【寒冷】；生命首次低於 50% 時展開 2 回合【冰壁形態】（全傷害減免 45%、攻傷 +20% 並獲得 15×人數 護甲）；冰壁崩解時強制【暈眩 1 回合】並陷入 2 層易傷（不受絕境協議抹除）！",
+                ContractCategory.DlcEnding, 3, 1140,
+                new() { EnemyHpBonus = 0.25m, SamiWillActive = true },
+                new ContractSignupReward { RandomRelics = 1, MaxHpBonus = 6 })
+        ], PreviewIconFile: "power_sami_will.png", IsApex: true, SamiDlcOnly: true),
+
+        BuildFamily(SamiDlcCatalog.ApexSamiEntropyId, "「木裂」埃克提爾尼爾：薩米之熵", "❄️ 銀凇止境 DLC（每局唯一結局）：核心敵人開場厚甲＋力量，未掛 Debuff 每回合 +2 力且破甲附加寒冷（掛 Debuff 阻斷並 -20% 傷）", ContractCategory.DlcEnding,
+        [
+            Tier("apex_sami_entropy_3", SamiDlcCatalog.ApexSamiEntropyId, "「木裂」埃克提爾尼爾：薩米之熵",
+                "全體敵人最大生命 +25%，並於每場戰鬥指定 1 隻核心敵人獲得【薩米之熵】：開場 +2 力量與 20×人數 護甲，每回合結束若未帶有負面狀態則再 +2 力量，破甲命中玩家附加 1 層【寒冷】；當回合對其施加任意負面狀態可阻斷加力並使其本回合傷害 -20%！",
+                ContractCategory.DlcEnding, 3, 1120,
+                new() { EnemyHpBonus = 0.25m, SamiEntropyActive = true },
+                new ContractSignupReward { Gold = 120, RandomUpgrades = 1 })
+        ], PreviewIconFile: "power_sami_entropy.png", IsApex: true, SamiDlcOnly: true),
+
+        BuildFamily(SamiDlcCatalog.ApexSamiGardenerId, "無垠回蕩克雷松：園丁", "❄️ 銀凇止境 DLC（每局唯一結局）：5+(人數-1)×3 層 70% 減傷障壁＋強化【苗圃】手牌污染（打出 -20% 並疊污染傷／留手每張令克雷松 +20% 增傷），每 2 回合獲【空間穩定裝置】可自選 5 張免疫並減半污染", ContractCategory.DlcEnding,
+        [
+            Tier("apex_sami_gardener_3", SamiDlcCatalog.ApexSamiGardenerId, "無垠回蕩克雷松：園丁",
+                "全體敵人最大生命 +20%，並於每場戰鬥指定 1 隻核心敵人獲得 5+(人數-1)×3 層【維度障壁】（障壁存在時承受攻擊傷害 -70%）；每回合將手中 2 張牌施加【苗圃污染】（打出攻防 -20% 並 +1 污染值，回合結束受污染值 ×1 傷；回合結束留手每張使克雷松 +20% 增傷）；每 2 回合提供 0 費【空間穩定裝置】（抽 1、剝 2 層障壁、自選全牌組 5 張免疫苗圃並減半污染值）；每打 4 張牌剝 1 層，破盾強制【暈眩 1 回合】＋2 易傷、重置敵增傷並減半全隊污染值！",
+                ContractCategory.DlcEnding, 3, 1150,
+                new() { EnemyHpBonus = 0.20m, SamiGardenerActive = true },
+                new ContractSignupReward { RandomRelics = 1, Gold = 80 })
+        ], PreviewIconFile: "power_sami_gardener.png", IsApex: true, SamiDlcOnly: true),
+
+        BuildFamily(SamiDlcCatalog.ApexSamiSandsId, "歷法之王＆大地之鞭：時光之沙", "❄️ 銀凇止境 DLC（每局唯一結局）：雙核抗性分工（歷法抗非攻／大地抗攻擊），任一陣亡另一位進入【終始決戰】（+4 力、+25% 傷）", ContractCategory.DlcEnding,
+        [
+            Tier("apex_sami_sands_3", SamiDlcCatalog.ApexSamiSandsId, "歷法之王＆大地之鞭：時光之沙",
+                "全體敵人最大生命 +25%，多怪戰開局指定 2 隻核心分別為【歷法之王】（非攻減傷 40%／攻擊受傷 +15%／每 3 回合敕令 ×1.4）與【大地之鞭】（攻擊減傷 35%／非攻受傷 +20%／每次攻擊 +1 力量）；任一核心陣亡時另一位立刻進入【終始決戰】（+4 力量、攻擊 +25%）！",
+                ContractCategory.DlcEnding, 3, 1160,
+                new() { EnemyHpBonus = 0.25m, SamiSandsActive = true },
+                new ContractSignupReward { RandomRelics = 1, HealPercent = 0.25m })
+        ], PreviewIconFile: "power_sami_sands.png", IsApex: true, SamiDlcOnly: true),
+
         // === 1. 敵方強化與戰術機制類（風險與收益並存：破招回饋 ＋ 雙面刃紅利） ===
         BuildFamily("herald_command", "目標：傳令兵指令", "可破解＋正回饋：1 隻傳令兵開全場光環，擊殺後其餘敵人全體虛弱", ContractCategory.EnemyBuff,
         [
@@ -689,7 +736,7 @@ public static class ContractCatalog
                 ContractCategory.EnemyBuff, 2, 280,
                 new() { EnemyAttackDamageTakenMultiplier = 0.75m, EnemyNonAttackDamageTakenMultiplier = 1.20m },
                 benefitSummary: "敵方受非攻擊傷害 +20%（攻擊 -25%）")
-        ]),
+        ], PreviewIconFile: "power_iron_guard.png"),
 
         BuildFamily("arts_ward", "源石環境：法術防護", "PRTS 淬火塵霾：敵人降低受到的非攻擊傷害，但受到直接攻擊牌傷害更高", ContractCategory.EnemyBuff,
         [
@@ -703,7 +750,7 @@ public static class ContractCatalog
                 ContractCategory.EnemyBuff, 2, 280,
                 new() { EnemyNonAttackDamageTakenMultiplier = 0.65m, EnemyAttackDamageTakenMultiplier = 1.16m },
                 benefitSummary: "敵方受直接攻擊傷害 +16%（非攻 -35%）")
-        ]),
+        ], PreviewIconFile: "power_deflection.png"),
 
         BuildFamily("enemy_hp", "源石環境：活性", "方舟經典基礎指標：提升所有敵人的最大生命值", ContractCategory.EnemyBuff,
         [
@@ -719,7 +766,7 @@ public static class ContractCatalog
                 "所有敵人最大生命額外 +35%（可與章節倍率疊加）。",
                 ContractCategory.EnemyBuff, 3, 460,
                 new() { EnemyHpBonus = 0.35m })
-        ]),
+        ], PreviewIconFile: "power_rapid_heal.png"),
 
         BuildFamily("enemy_atk", "源石環境：刺激", "方舟經典基礎指標：提升所有敵人的攻擊傷害", ContractCategory.EnemyBuff,
         [
@@ -735,7 +782,7 @@ public static class ContractCatalog
                 "所有敵人攻擊傷害額外 +25%（仍受攻擊上限保護）。",
                 ContractCategory.EnemyBuff, 3, 460,
                 new() { EnemyAttackBonus = 0.25m })
-        ]),
+        ], PreviewIconFile: "power_shredding.png"),
 
         BuildFamily("enemy_start_block", "目標：鐵壁防禦", "雙面刃：敵方首回合大幅免傷，我方開戰獲小幅護甲準備", ContractCategory.EnemyBuff,
         [
@@ -773,7 +820,7 @@ public static class ContractCatalog
                 ContractCategory.EnemyBuff, 3, 480,
                 new() { EnemyEndTurnBlock = 15, EnemyBlockBrokenRewardBlock = 9, EnemyBlockBrokenRewardEnergy = 1 },
                 benefitSummary: "破敵盾：+9 護甲、每回合首破 +1 能量")
-        ]),
+        ], PreviewIconFile: "power_zizai_shield.png"),
 
         BuildFamily("enemy_start_str", "目標：淬火利刃", "雙面刃：敵方開場大幅獲得力量，我方僅獲少量力量補償", ContractCategory.EnemyBuff,
         [
@@ -792,7 +839,7 @@ public static class ContractCatalog
                 ContractCategory.EnemyBuff, 3, 460,
                 new() { EnemyStartPowers = [new(typeof(StrengthPower), 6)], PlayerStartPowers = [new(typeof(StrengthPower), 2)] },
                 benefitSummary: "開戰全隊 +2 力量（敵 +6）")
-        ]),
+        ], PreviewIconFile: "power_knight_training.png"),
 
         BuildFamily("enemy_enrage", "源石環境：沸騰", "雙面刃：長戰敵方狂暴，開戰給予全隊固定力量搶節奏（避免百分比乘算失衡）", ContractCategory.EnemyBuff,
         [
@@ -811,7 +858,7 @@ public static class ContractCatalog
                 ContractCategory.EnemyBuff, 3, 450,
                 new() { EnemyEnrageStartRound = 5, EnemyEnrageStrength = 2, PlayerStartPowers = [new(typeof(StrengthPower), 3)] },
                 benefitSummary: "開戰全隊獲得 +3 力量")
-        ]),
+        ], PreviewIconFile: "power_fire_steel.png"),
 
         // === 2. 玩家限制類（負面懲罰 ＞ 正面收益，靠策略與收藏品破局） ===
         BuildFamily("top_secret_ops", "目標：絕密作戰", "構築雙面刃：小盾牌格擋減低，但單卡基礎格擋 ≥ 9 反而獲得重甲加成", ContractCategory.PlayerLimit,
@@ -826,7 +873,7 @@ public static class ContractCatalog
                 ContractCategory.PlayerLimit, 2, 300,
                 new() { TopSecretFlatBlockPenalty = 3 },
                 benefitSummary: "厚盾牌（基礎 ≥9）反獲 +3 格擋")
-        ]),
+        ], PreviewIconFile: "power_iron_guard.png"),
 
         BuildFamily("nervous_impairment", "源石環境：神經損傷", "損傷條控管：破甲 3 次引爆傷害並限制本回合僅能打 1 張攻擊牌（爆條當回合進冷卻）", ContractCategory.PlayerLimit,
         [
@@ -887,7 +934,7 @@ public static class ContractCatalog
                 ContractCategory.PlayerLimit, 3, 520,
                 new() { CombatMaxHpReductionFraction = 0.30m, EnemyCombatMaxHpReductionFraction = 0.15m },
                 benefitSummary: "敵方最大生命同步 -15%（我方 -30%）")
-        ]),
+        ], PreviewIconFile: "power_necrosis.png"),
 
         BuildFamily("player_atk_cut", "環境：高價值目標", "雙面刃：大幅降低攻擊傷害，換取小幅格擋強化（負面 ＞ 正面）", ContractCategory.PlayerLimit,
         [
@@ -906,7 +953,7 @@ public static class ContractCatalog
                 ContractCategory.PlayerLimit, 3, 500,
                 new() { PlayerAttackMultiplier = 0.72m, PlayerBlockMultiplier = 1.18m },
                 benefitSummary: "全隊格擋 +18%（攻擊 -28%）")
-        ]),
+        ], PreviewIconFile: "power_hunted.png"),
 
         BuildFamily("player_block_cut", "目標：秘密作戰", "雙面刃：大幅降低格擋獲得，換取小幅攻擊增傷（負面 ＞ 正面）", ContractCategory.PlayerLimit,
         [
@@ -925,7 +972,7 @@ public static class ContractCatalog
                 ContractCategory.PlayerLimit, 3, 520,
                 new() { PlayerBlockMultiplier = 0.70m, PlayerAttackMultiplier = 1.18m },
                 benefitSummary: "全隊攻擊 +18%（格擋 -30%）")
-        ]),
+        ], PreviewIconFile: "power_piercing.png"),
 
         BuildFamily("originium_fatigue", "源石環境：乏力", "節奏補償：首回合慢熱降攻，第 2 回合小幅補抽並附少量賞金", ContractCategory.PlayerLimit,
         [
@@ -939,7 +986,7 @@ public static class ContractCatalog
                 ContractCategory.PlayerLimit, 2, 290,
                 new() { PlayerAttackMultiplier = 0.82m, FirstTurnDrawPenalty = 2, PlayerSecondTurnBonusDraw = 1, VictoryBonusGold = 18 },
                 benefitSummary: "第 2 回合抽 +1 牌、戰勝 +18 金")
-        ]),
+        ], PreviewIconFile: "power_chill.png"),
 
         BuildFamily("originium_degrade", "源石環境：分解", "雙面刃：降甲且開場易傷，僅換取首回合額外能量起動", ContractCategory.PlayerLimit,
         [
@@ -953,7 +1000,7 @@ public static class ContractCatalog
                 ContractCategory.PlayerLimit, 2, 300,
                 new() { PlayerBlockMultiplier = 0.78m, PlayerStartPowers = [new(typeof(VulnerablePower), 2)], PlayerFirstTurnBonusEnergy = 1 },
                 benefitSummary: "首回合全隊額外 +1 能量")
-        ]),
+        ], PreviewIconFile: "power_volatile.png"),
 
         BuildFamily("deep_infiltration", "目標：深度滲透", "節奏壓力：開戰延緩能量，第 2 回合給予少量過牌補償", ContractCategory.PlayerLimit,
         [
@@ -967,7 +1014,7 @@ public static class ContractCatalog
                 ContractCategory.PlayerLimit, 2, 290,
                 new() { FirstTurnEnergyPenalty = 1, FourthTurnEnergyPenalty = 1, PlayerSecondTurnBonusEnergy = 1, PlayerSecondTurnBonusDraw = 1 },
                 benefitSummary: "第 2 回合補 +1 能量、+1 抽牌")
-        ]),
+        ], PreviewIconFile: "power_ghost.png"),
 
         BuildFamily("strategic_dispatch", "目標：戰略調度", "上限回饋：單回合打滿能力／技能牌上限時，立刻回復 1 能量並抽 2 張牌", ContractCategory.PlayerLimit,
         [
@@ -981,7 +1028,7 @@ public static class ContractCatalog
                 ContractCategory.PlayerLimit, 2, 270,
                 new() { MaxPowerCardsPerTurn = 2, MaxSkillCardsPerTurn = 5, StrategicDispatchTriggerEnergy = 1, StrategicDispatchTriggerDraw = 2 },
                 benefitSummary: "觸發限制時：立刻 +1 能量、抽 2 張牌")
-        ]),
+        ], PreviewIconFile: "power_card_cap.png"),
 
         BuildFamily("covert_ops", "目標：隱秘行動", "節奏補償：首回合少抽 1/2 張，第 2 回合小幅補抽 1 張", ContractCategory.PlayerLimit,
         [
@@ -995,7 +1042,7 @@ public static class ContractCatalog
                 ContractCategory.PlayerLimit, 2, 240,
                 new() { FirstTurnDrawPenalty = 2, PlayerSecondTurnBonusDraw = 1 },
                 benefitSummary: "第 2 回合額外抽 +1 張牌")
-        ]),
+        ], PreviewIconFile: "power_ghost.png"),
 
         BuildFamily("heal_reduce", "目標：醫療封鎖", "雙面刃：大幅降低治療效率，換取小幅格擋強化（負面 ＞ 正面）", ContractCategory.PlayerLimit,
         [
@@ -1014,7 +1061,7 @@ public static class ContractCatalog
                 ContractCategory.PlayerLimit, 3, 400,
                 new() { HealMultiplier = 0.55m, PlayerBlockMultiplier = 1.18m },
                 benefitSummary: "全隊格擋 +18%（治療 -45%）")
-        ]),
+        ], PreviewIconFile: "power_bloodthirst.png"),
 
         // === 3. 經濟緊縮類（移除不平衡的戰勝回血，改為純經濟或成長型正回饋） ===
         BuildFamily("nutritious_ration", "目標：營養工作餐", "長線成長回饋：大幅強化敵人血量，每場戰勝永久增加全隊最大生命上限", ContractCategory.Economy,
@@ -1029,7 +1076,7 @@ public static class ContractCatalog
                 ContractCategory.Economy, 2, 290,
                 new() { EnemyHpBonus = 0.32m, NutritiousVictoryMaxHp = 2 },
                 benefitSummary: "戰勝後全隊最大生命上限 +2")
-        ]),
+        ], PreviewIconFile: "power_rapid_heal.png"),
 
         BuildFamily("shop_tax", "目標：物資管制", "方舟經濟指標：調漲商店內所有商品的售價", ContractCategory.Economy,
         [
@@ -1045,7 +1092,7 @@ public static class ContractCatalog
                 "商店中所有商品價格 +45%。",
                 ContractCategory.Economy, 3, 350,
                 new() { ShopPriceMultiplier = 1.45m })
-        ]),
+        ], PreviewIconFile: "power_shared_logistics.png"),
 
         BuildFamily("gold_cut", "目標：預算緊縮", "方舟經濟指標：減少戰鬥與事件中獲得的金幣數量", ContractCategory.Economy,
         [
@@ -1061,7 +1108,7 @@ public static class ContractCatalog
                 "獲得的金幣減少 38%（四捨五入）。",
                 ContractCategory.Economy, 3, 360,
                 new() { GoldMultiplier = 0.62m })
-        ]),
+        ], PreviewIconFile: "power_shared_logistics.png"),
 
         BuildFamily("reward_card_cut", "目標：情報封鎖", "雙面刃：戰利品選牌減少，改為發放戰勝現金賞金", ContractCategory.Economy,
         [
@@ -1075,7 +1122,7 @@ public static class ContractCatalog
                 ContractCategory.Economy, 3, 480,
                 new() { RewardCardReduction = 2, VictoryBonusGold = 30 },
                 benefitSummary: "戰勝額外金幣 +30")
-        ]),
+        ], PreviewIconFile: "power_comms_jam.png"),
 
         // === 4. 特殊規則類 ===
         BuildFamily("rugged_terrain", "環境：險峻地勢", "手牌空間解謎＋正回饋：每回合塞入【險峻地塊】，出牌推至最左或最右即消耗補甲", ContractCategory.SpecialRule,
@@ -1113,7 +1160,7 @@ public static class ContractCatalog
                 ContractCategory.SpecialRule, 3, 640,
                 new() { HideEnemyIntents = true, PlayerBlockMultiplier = 1.15m },
                 benefitSummary: "全隊格擋 +15%")
-        ]),
+        ], PreviewIconFile: "power_ghost.png"),
 
         BuildFamily("inefficiency", "目標：效率低下", "雙面刃：洗牌塞入【暈眩】，每次洗牌僅補償多抽 1 張牌", ContractCategory.SpecialRule,
         [
@@ -1127,7 +1174,7 @@ public static class ContractCatalog
                 ContractCategory.SpecialRule, 2, 300,
                 new() { ShuffleDazedCount = 2, ShuffleBonusDraw = 1 },
                 benefitSummary: "洗牌立刻多抽 +1 張牌")
-        ]),
+        ], PreviewIconFile: "power_card_cap.png"),
 
         BuildFamily("card_play_cap", "環境：交戰區", "高報酬雙面刃：限制單回合出牌張數，大幅強化全隊攻擊與格擋（精銳重牌流）", ContractCategory.SpecialRule,
         [
@@ -1160,7 +1207,7 @@ public static class ContractCatalog
                 ContractCategory.SpecialRule, 3, 540,
                 new() { LastLinePenaltyStrength = 1, LastLinePenaltyBlock = 4, PlayerStartPowers = [new(typeof(PlatingPower), 8)] },
                 benefitSummary: "開戰全隊獲得 8 層【覆甲】（遞減歸零）")
-        ]),
+        ], PreviewIconFile: "power_phalanx_link.png"),
 
         BuildFamily("enemy_multihit", "目標：反集群", "雙面刃：敵方多段連擊段數增加，我方開場獲少量荊棘反傷", ContractCategory.SpecialRule,
         [
@@ -1188,7 +1235,7 @@ public static class ContractCatalog
                 ContractCategory.SpecialRule, 2, 240,
                 new() { EnemyStartPowers = [new(typeof(ArtifactPower), 2)], PlayerStartPowers = [new(typeof(ArtifactPower), 1)] },
                 benefitSummary: "開戰全隊 +1 人工製品（敵 +2）")
-        ]),
+        ], PreviewIconFile: "power_deflection.png"),
 
         BuildFamily("enemy_thorns", "目標：荊棘裝甲", "基礎規則：敵人開場獲得荊棘反傷", ContractCategory.SpecialRule,
         [
@@ -1200,7 +1247,7 @@ public static class ContractCatalog
                 "每場戰鬥開始時，所有敵人獲得 2 層荊棘。",
                 ContractCategory.SpecialRule, 2, 240,
                 new() { EnemyStartPowers = [new(typeof(ThornsPower), 2)] })
-        ]),
+        ], PreviewIconFile: "power_piercing.png"),
 
         BuildFamily("enemy_bloodthirst", "目標：嗜血反撲", "雙面刃：敵人破甲吸血，我方戰勝後少量奪取回血", ContractCategory.SpecialRule,
         [
@@ -1237,7 +1284,7 @@ public static class ContractCatalog
                 ContractCategory.SpecialRule, 3, 520,
                 new() { PlayerAttackMultiplier = 0.75m, PlayerNonAttackDamageBonusFraction = 0.35m },
                 benefitSummary: "非攻擊傷害（毒／球／能力）+35%")
-        ]),
+        ], PreviewIconFile: "power_necrosis.png"),
 
         BuildFamily("breach_penalty", "目標：違約金", "尖滅測試能量控管：回合結束剩餘未花能量會幫敵人補甲，徹底花光能量下回合多抽 1 牌", ContractCategory.PlayerLimit,
         [
@@ -1251,7 +1298,7 @@ public static class ContractCatalog
                 ContractCategory.PlayerLimit, 2, 270,
                 new() { BreachPenaltyEnemyBlockPerEnergy = 7, BreachPenaltyZeroEnergyBonusDraw = 1 },
                 benefitSummary: "花光能量（剩 0）：下回合抽 +1 牌")
-        ]),
+        ], PreviewIconFile: "power_mecha_overload.png"),
 
         BuildFamily("targeted_erosion", "源石環境：目的性侵蝕", "尖滅測試高風險換能：打出能力牌時強化敵方護甲與力量，但我方立刻回能起動", ContractCategory.SpecialRule,
         [
@@ -1265,7 +1312,7 @@ public static class ContractCatalog
                 ContractCategory.SpecialRule, 2, 300,
                 new() { TargetedErosionEnemyBlock = 9, TargetedErosionEnemyStrength = 1, TargetedErosionPlayerEnergy = 1 },
                 benefitSummary: "打出能力牌：立刻回復 +1 能量")
-        ]),
+        ], PreviewIconFile: "power_nervous.png"),
 
         BuildFamily("mutual_multihit", "協定：雙向過載", "雙面刃：敵我雙方同時獲得多段攻擊增段（高爽感互拚局）", ContractCategory.SpecialRule,
         [
@@ -1358,7 +1405,7 @@ public static class ContractCatalog
                     SurvivalVictoryBonusHeal = 3
                 },
                 benefitSummary: "全員生還通關：+45 金幣、+3 HP")
-        ], MultiplayerOnly: true),
+        ], PreviewIconFile: "power_bloodthirst.png", MultiplayerOnly: true),
 
         BuildFamily("mp_fire_rotation", "協同：火力輪換", "多人專屬（促融共競靈感）：每回合輪換 1 位「主攻手」增傷，其餘隊友降攻轉支援防禦", ContractCategory.Multiplayer,
         [
@@ -1466,8 +1513,9 @@ public static class ContractCatalog
         IReadOnlyList<ContractDefinition> tiers,
         string? PreviewIconFile = null,
         bool MultiplayerOnly = false,
-        bool IsApex = false) =>
-        new(familyId, name, summary, category, tiers, PreviewIconFile, MultiplayerOnly, IsApex, ResolveOriginKind(familyId));
+        bool IsApex = false,
+        bool SamiDlcOnly = false) =>
+        new(familyId, name, summary, category, tiers, PreviewIconFile, MultiplayerOnly, IsApex, ResolveOriginKind(familyId), SamiDlcOnly);
 
     private static ContractDefinition Tier(
         string id,
@@ -1492,36 +1540,58 @@ public static class ContractCatalog
         IReadOnlyCollection<string> alreadySelectedTagIds,
         Random rng,
         bool isMultiplayer,
-        int count = 3)
+        int count = 3,
+        bool samiDlcEnabled = false)
     {
         var takenFamilies = new HashSet<string>(StringComparer.Ordinal);
         int signedApexCount = 0;
+        int signedDlcEndingCount = 0;
         foreach (string tagId in alreadySelectedTagIds)
         {
             if (TryGet(tagId, out ContractDefinition def))
             {
                 takenFamilies.Add(def.FamilyId);
-                if (def.Category == ContractCategory.Apex)
+                if (def.Category == ContractCategory.DlcEnding)
+                {
+                    signedDlcEndingCount++;
+                }
+                else if (def.Category == ContractCategory.Apex)
                 {
                     signedApexCount++;
                 }
             }
         }
 
+        bool canRollDlcEnding = samiDlcEnabled && signedDlcEndingCount < 1; // 每局 DLC 結局嚴格限定最多 1 個！
         bool canRollApex = signedApexCount < MaxApexPerRun;
         var availableNormal = Families
-            .Where(f => !f.IsApex && !takenFamilies.Contains(f.FamilyId) && (!f.MultiplayerOnly || isMultiplayer))
+            .Where(f => !f.IsApex && f.Category != ContractCategory.DlcEnding && !takenFamilies.Contains(f.FamilyId) && (!f.MultiplayerOnly || isMultiplayer) && (!f.SamiDlcOnly || samiDlcEnabled))
             .ToList();
+        var availableDlcEndings = canRollDlcEnding
+            ? Families.Where(f => f.Category == ContractCategory.DlcEnding && !takenFamilies.Contains(f.FamilyId) && (!f.MultiplayerOnly || isMultiplayer)).ToList()
+            : [];
         var availableApex = canRollApex
-            ? Families.Where(f => f.IsApex && !takenFamilies.Contains(f.FamilyId) && (!f.MultiplayerOnly || isMultiplayer)).ToList()
+            ? Families.Where(f => f.Category == ContractCategory.Apex && !takenFamilies.Contains(f.FamilyId) && (!f.MultiplayerOnly || isMultiplayer) && (!f.SamiDlcOnly || samiDlcEnabled)).ToList()
             : [];
 
         var chosen = new List<ContractFamily>(count);
 
-        // 每輪 3 選 1 最多出現 1 張終極協議（約 45% 機率出現 1 張，整局簽滿 2 個後不再抽出）
-        if (availableApex.Count > 0 && (availableNormal.Count < count || rng.Next(100) < 45))
+        // 每輪 3 選 1 最多出現 1 張壓軸協議（若啟用銀凇 DLC 且尚未選定本局唯一結局，優先有機會抽出 1 項 DLC 結局）
+        bool rollSpecial = availableNormal.Count < count || rng.Next(100) < (canRollDlcEnding ? 55 : 45);
+        if (rollSpecial)
         {
-            chosen.Add(availableApex[rng.Next(availableApex.Count)]);
+            if (availableDlcEndings.Count > 0 && (availableApex.Count == 0 || rng.Next(100) < 55))
+            {
+                chosen.Add(availableDlcEndings[rng.Next(availableDlcEndings.Count)]);
+            }
+            else if (availableApex.Count > 0)
+            {
+                chosen.Add(availableApex[rng.Next(availableApex.Count)]);
+            }
+            else if (availableDlcEndings.Count > 0)
+            {
+                chosen.Add(availableDlcEndings[rng.Next(availableDlcEndings.Count)]);
+            }
         }
 
         // 其餘槽位從一般詞條家族中盡量挑不同分類
@@ -1582,6 +1652,9 @@ public sealed class ContractRunState
     public string? AbyssBonusApexTagId { get; set; }
     public string? AbyssBonusBossId { get; set; }
     public int BonusCollectiblePicks { get; set; }
+
+    /// <summary>《探索者的銀凇止境》（IS#4 薩米肉鴿）DLC 狀態：坍縮值、生效範式、國度節點、密文板與異格蛻變。</summary>
+    public SamiRunState Sami { get; set; } = new();
 
     public void Normalize()
     {
@@ -1666,6 +1739,8 @@ public sealed class ContractRunState
         if (LastProcessedMilestone < 0) LastProcessedMilestone = 0;
         if (PendingMilestone < 0) PendingMilestone = 0;
         if (BonusCollectiblePicks < 0) BonusCollectiblePicks = 0;
+        Sami ??= new SamiRunState();
+        Sami.Normalize();
     }
 
     public static string PlayerKey(ulong netId) => netId.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -1738,31 +1813,108 @@ public sealed class ContractRunState
     }
 
     [JsonIgnore]
-    public int TotalRiskLevel => ActiveDefinitions.Sum(d => d.RiskLevel);
+    public IEnumerable<ContractEffectSpec> ActiveEffectSpecs
+    {
+        get
+        {
+            foreach (ContractDefinition def in ActiveDefinitions)
+            {
+                yield return def.Effects;
+                if (Sami != null && Sami.IsAlterSigned(def.FamilyId) &&
+                    SamiDlcCatalog.TryGetAlterVariant(def.FamilyId, out SamiAlterVariantDefinition alter))
+                {
+                    yield return alter.ExtraEffects;
+                }
+            }
+        }
+    }
+
+    [JsonIgnore]
+    public int TotalRiskLevel
+    {
+        get
+        {
+            int risk = ActiveDefinitions.Sum(d =>
+            {
+                int extra = Sami != null && Sami.IsAlterSigned(d.FamilyId) &&
+                            SamiDlcCatalog.TryGetAlterVariant(d.FamilyId, out SamiAlterVariantDefinition alter)
+                    ? alter.ExtraRisk
+                    : 0;
+                return d.RiskLevel + extra;
+            });
+
+            if (Sami is { Enabled: true })
+            {
+                foreach ((string pid, int lv) in Sami.ActiveParadigms)
+                {
+                    if (SamiDlcCatalog.TryGetParadigm(pid, out SamiParadigmDefinition pDef))
+                    {
+                        risk += lv * pDef.RiskPerLevel;
+                    }
+                }
+            }
+
+            return risk;
+        }
+    }
 
     [JsonIgnore]
     public int SignedApexCount => ActiveDefinitions.Count(d => d.Category == ContractCategory.Apex);
 
     [JsonIgnore]
-    public int BaseContractScore => ActiveDefinitions.Sum(d => d.ScorePoints);
+    public int SignedDlcEndingCount => ActiveDefinitions.Count(d => d.Category == ContractCategory.DlcEnding);
 
     [JsonIgnore]
-    public decimal ExtraEnemyHpBonusFraction => ActiveDefinitions.Sum(d => d.Effects.EnemyHpBonus);
+    public bool HasSignedDlcEnding => SignedDlcEndingCount > 0;
 
     [JsonIgnore]
-    public decimal ExtraEnemyAttackBonusFraction => ActiveDefinitions.Sum(d => d.Effects.EnemyAttackBonus);
+    public int BaseContractScore
+    {
+        get
+        {
+            int score = ActiveDefinitions.Sum(d =>
+            {
+                if (Sami != null && Sami.IsAlterSigned(d.FamilyId) &&
+                    SamiDlcCatalog.TryGetAlterVariant(d.FamilyId, out SamiAlterVariantDefinition alter))
+                {
+                    return (int)DifficultyMath.RoundAwayFromZero(d.ScorePoints * alter.ScoreMultiplier);
+                }
+
+                return d.ScorePoints;
+            });
+
+            if (Sami is { Enabled: true })
+            {
+                foreach ((string pid, int lv) in Sami.ActiveParadigms)
+                {
+                    if (SamiDlcCatalog.TryGetParadigm(pid, out SamiParadigmDefinition pDef))
+                    {
+                        score += lv >= 2 ? pDef.Level2Score : pDef.Level1Score;
+                    }
+                }
+            }
+
+            return score;
+        }
+    }
 
     [JsonIgnore]
-    public decimal ExtraEnemyBlockBonusFraction => ActiveDefinitions.Sum(d => d.Effects.EnemyBlockBonus);
+    public decimal ExtraEnemyHpBonusFraction => ActiveEffectSpecs.Sum(e => e.EnemyHpBonus);
 
     [JsonIgnore]
-    public int EnemyStartBlock => ActiveDefinitions.Sum(d => d.Effects.EnemyStartBlock);
+    public decimal ExtraEnemyAttackBonusFraction => ActiveEffectSpecs.Sum(e => e.EnemyAttackBonus);
 
     [JsonIgnore]
-    public int EnemyEndTurnBlock => ActiveDefinitions.Sum(d => d.Effects.EnemyEndTurnBlock);
+    public decimal ExtraEnemyBlockBonusFraction => ActiveEffectSpecs.Sum(e => e.EnemyBlockBonus);
+
+    [JsonIgnore]
+    public int EnemyStartBlock => ActiveEffectSpecs.Sum(e => e.EnemyStartBlock);
+
+    [JsonIgnore]
+    public int EnemyEndTurnBlock => ActiveEffectSpecs.Sum(e => e.EnemyEndTurnBlock);
 
     public IEnumerable<ContractPowerGrant> GetEnemyStartPowers() =>
-        ActiveDefinitions.SelectMany(d => d.Effects.EnemyStartPowers);
+        ActiveEffectSpecs.SelectMany(e => e.EnemyStartPowers);
 
     private static bool IsPlayerNegativeDebuffPower(Type powerType) =>
         powerType == typeof(NervousImpairmentPower) ||
@@ -1844,8 +1996,21 @@ public sealed class ContractRunState
             3.00m);
 
     [JsonIgnore]
-    public decimal ShopPriceMultiplier =>
-        ActiveDefinitions.Aggregate(1m, (acc, d) => acc * d.Effects.ShopPriceMultiplier);
+    public decimal ShopPriceMultiplier
+    {
+        get
+        {
+            decimal mult = ActiveEffectSpecs.Aggregate(1m, (acc, e) => acc * e.ShopPriceMultiplier);
+            if (Sami is { Enabled: true })
+            {
+                int paradoxLv = Sami.GetParadigmLevel(SamiDlcCatalog.ParadigmParadox);
+                if (paradoxLv == 1) mult *= 1.30m;
+                else if (paradoxLv >= 2) mult *= 1.50m;
+            }
+
+            return mult;
+        }
+    }
 
     [JsonIgnore]
     public decimal GoldMultiplier =>
@@ -1869,13 +2034,13 @@ public sealed class ContractRunState
     public int NutritiousVictoryMaxHp => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.NutritiousVictoryMaxHp);
 
     [JsonIgnore]
-    public int NervousImpairmentBurstDamage => ActiveDefinitions.Max(d => (int?)d.Effects.NervousImpairmentBurstDamage) ?? 0;
+    public int NervousImpairmentBurstDamage => ActiveEffectSpecs.Max(e => (int?)e.NervousImpairmentBurstDamage) ?? 0;
 
     [JsonIgnore]
-    public int NervousImpairmentBurstWeak => ActiveDefinitions.Max(d => (int?)d.Effects.NervousImpairmentBurstWeak) ?? 0;
+    public int NervousImpairmentBurstWeak => ActiveEffectSpecs.Max(e => (int?)e.NervousImpairmentBurstWeak) ?? 0;
 
     [JsonIgnore]
-    public int NervousImpairmentBurstFrail => ActiveDefinitions.Max(d => (int?)d.Effects.NervousImpairmentBurstFrail) ?? 0;
+    public int NervousImpairmentBurstFrail => ActiveEffectSpecs.Max(e => (int?)e.NervousImpairmentBurstFrail) ?? 0;
 
     [JsonIgnore]
     public int MaxPowerCardsPerTurn
@@ -1947,19 +2112,31 @@ public sealed class ContractRunState
     public int PatriotMarchSingleTargetPercent => ActiveDefinitions.Max(d => (int?)d.Effects.PatriotMarchSingleTargetPercent) ?? 0;
 
     [JsonIgnore]
-    public int SarkazSentinelStrength => ActiveDefinitions.Max(d => (int?)d.Effects.SarkazSentinelStrength) ?? 0;
+    public int SarkazSentinelStrength => ActiveEffectSpecs.Sum(e => e.SarkazSentinelStrength);
 
     [JsonIgnore]
-    public int SarkazSentinelBlock => ActiveDefinitions.Max(d => (int?)d.Effects.SarkazSentinelBlock) ?? 0;
+    public int SarkazSentinelBlock => ActiveEffectSpecs.Sum(e => e.SarkazSentinelBlock);
 
     [JsonIgnore]
-    public int NecrosisBurstDamage => ActiveDefinitions.Sum(d => d.Effects.NecrosisBurstDamage);
+    public int NecrosisBurstDamage => ActiveEffectSpecs.Sum(e => e.NecrosisBurstDamage);
 
     [JsonIgnore]
-    public int NecrosisBurstWeak => ActiveDefinitions.Sum(d => d.Effects.NecrosisBurstWeak);
+    public int NecrosisBurstWeak => ActiveEffectSpecs.Sum(e => e.NecrosisBurstWeak);
 
     [JsonIgnore]
-    public int VolatileSlugDeathDamage => ActiveDefinitions.Sum(d => d.Effects.VolatileSlugDeathDamage);
+    public int VolatileSlugDeathDamage => ActiveEffectSpecs.Sum(e => e.VolatileSlugDeathDamage);
+
+    [JsonIgnore]
+    public bool SamiWillActive => ActiveEffectSpecs.Any(e => e.SamiWillActive);
+
+    [JsonIgnore]
+    public bool SamiEntropyActive => ActiveEffectSpecs.Any(e => e.SamiEntropyActive);
+
+    [JsonIgnore]
+    public bool SamiGardenerActive => ActiveEffectSpecs.Any(e => e.SamiGardenerActive);
+
+    [JsonIgnore]
+    public bool SamiSandsActive => ActiveEffectSpecs.Any(e => e.SamiSandsActive);
 
     [JsonIgnore]
     public int MechaLockdownPercent => ActiveDefinitions.Max(d => (int?)d.Effects.MechaLockdownPercent) ?? 0;
@@ -1987,10 +2164,10 @@ public sealed class ContractRunState
             2.00m);
 
     [JsonIgnore]
-    public int DeflectionFieldBaseStacks => ActiveDefinitions.Sum(d => d.Effects.DeflectionFieldBaseStacks);
+    public int DeflectionFieldBaseStacks => ActiveEffectSpecs.Sum(e => e.DeflectionFieldBaseStacks);
 
     [JsonIgnore]
-    public int DeflectionFieldPerExtraPlayer => ActiveDefinitions.Sum(d => d.Effects.DeflectionFieldPerExtraPlayer);
+    public int DeflectionFieldPerExtraPlayer => ActiveEffectSpecs.Sum(e => e.DeflectionFieldPerExtraPlayer);
 
     public int GetEffectiveDeflectionFieldStacks(int playerCount)
     {
@@ -2110,7 +2287,7 @@ public sealed class ContractRunState
 
     // === 階段 2：風險與收益並存正回饋聚合屬性（絕境協議模式下全數關閉） ===
     [JsonIgnore]
-    public int VictoryBonusGold => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.VictoryBonusGold);
+    public int VictoryBonusGold => AbyssModeActive ? 0 : ActiveEffectSpecs.Sum(e => e.VictoryBonusGold);
 
     [JsonIgnore]
     public int VictoryBonusHeal => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.VictoryBonusHeal);
@@ -2182,6 +2359,7 @@ public sealed class ContractRunState
         AbyssBonusApexTagId = other.AbyssBonusApexTagId;
         AbyssBonusBossId = other.AbyssBonusBossId;
         BonusCollectiblePicks = other.BonusCollectiblePicks;
+        Sami = other.Sami != null ? other.Sami.Clone() : new SamiRunState();
 
         PlayerCollectibles = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach ((string k, List<string> v) in other.PlayerCollectibles)

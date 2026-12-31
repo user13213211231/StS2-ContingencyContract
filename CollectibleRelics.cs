@@ -316,6 +316,55 @@ public sealed class DemonSlayerBannerRelic : CollectibleRelicBase
     protected override Type VanillaIconRelicType => typeof(BlackBlood);
 }
 
+// === ❄️ v0.17.0 探索者的銀凇止境 DLC 專屬 8 件藏品遺物（合計 52 件） ===
+public sealed class SamiNightGazeRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "sami_night_gaze";
+    protected override Type VanillaIconRelicType => typeof(ArchaicTooth);
+}
+
+public sealed class SamiDeadwoodEchoRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "sami_deadwood_echo";
+    protected override Type VanillaIconRelicType => typeof(BagOfPreparation);
+}
+
+public sealed class SamiLivingWoodRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "sami_living_wood";
+    protected override Type VanillaIconRelicType => typeof(BathRobes);
+}
+
+public sealed class SamiHandOfRuptureRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "sami_hand_of_rupture";
+    protected override Type VanillaIconRelicType => typeof(BathTowel);
+}
+
+public sealed class SamiHandOfReturnRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "sami_hand_of_return";
+    protected override Type VanillaIconRelicType => typeof(BeautifulBracelet);
+}
+
+public sealed class SamiParadigmNeutralizerRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "sami_paradigm_neutralizer";
+    protected override Type VanillaIconRelicType => typeof(BigMushroom);
+}
+
+public sealed class SamiUrsusBladeRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "sami_ursus_blade";
+    protected override Type VanillaIconRelicType => typeof(BlessedAntler);
+}
+
+public sealed class SamiAnmaLoveRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "sami_anma_love";
+    protected override Type VanillaIconRelicType => typeof(BoneFlute);
+}
+
 /// <summary>
 /// 24 件集成戰略收藏品原生遺物註冊表與安全頒發器。
 /// </summary>
@@ -368,7 +417,15 @@ internal static class CollectibleRelicRegistry
         new("pure_gold_expedition", typeof(PureGoldExpeditionRelic), typeof(AmethystAubergine)),
         new("radiant_kazimierz", typeof(RadiantKazimierzRelic), typeof(Bellows)),
         new("embrace_of_laterano", typeof(EmbraceOfLateranoRelic), typeof(Anchor)),
-        new("demon_slayer_banner", typeof(DemonSlayerBannerRelic), typeof(BlackBlood))
+        new("demon_slayer_banner", typeof(DemonSlayerBannerRelic), typeof(BlackBlood)),
+        new("sami_night_gaze", typeof(SamiNightGazeRelic), typeof(ArchaicTooth)),
+        new("sami_deadwood_echo", typeof(SamiDeadwoodEchoRelic), typeof(BagOfPreparation)),
+        new("sami_living_wood", typeof(SamiLivingWoodRelic), typeof(BathRobes)),
+        new("sami_hand_of_rupture", typeof(SamiHandOfRuptureRelic), typeof(BathTowel)),
+        new("sami_hand_of_return", typeof(SamiHandOfReturnRelic), typeof(BeautifulBracelet)),
+        new("sami_paradigm_neutralizer", typeof(SamiParadigmNeutralizerRelic), typeof(BigMushroom)),
+        new("sami_ursus_blade", typeof(SamiUrsusBladeRelic), typeof(BlessedAntler)),
+        new("sami_anma_love", typeof(SamiAnmaLoveRelic), typeof(BoneFlute))
     ];
 
     private static readonly Dictionary<string, EntrySpec> ById =

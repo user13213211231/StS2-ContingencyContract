@@ -199,6 +199,20 @@ public sealed record CollectibleEffectSpec
     public decimal EliteBossDamageBonusFraction { get; init; }
     public int EliteBossFirstTurnEnergy { get; init; }
     public decimal EliteBossVictoryHealFraction { get; init; }
+
+    // === v0.17.0 探索者的銀凇止境 DLC 專屬 8 件藏品效果 ===
+    public int TurnStartSelfHpLoss { get; init; }
+    public int EveryTurnExtraDraw { get; init; }
+    public int TurnEndHeal { get; init; }
+    public decimal CombatStartMaxHpBlockFraction { get; init; }
+    public decimal LowHpTargetBonusDamageFraction { get; init; }
+    public decimal ExecuteNonBossHpFraction { get; init; }
+    public decimal CheatDeathHealFraction { get; init; }
+    public decimal SamiBonusPerParadigmFraction { get; init; }
+    public bool SamiDominionPenaltyHalved { get; init; }
+    public int SamiStrengthPerParadigm { get; init; }
+    public int SamiVictoryGoldPerParadigm { get; init; }
+    public bool HasAnmaWonder { get; init; }
 }
 
 public sealed record CollectibleDefinition(
@@ -209,7 +223,8 @@ public sealed record CollectibleDefinition(
     string Lore,
     string Description,
     CollectibleEffectSpec Effects,
-    ContractSignupReward? ImmediateReward = null)
+    ContractSignupReward? ImmediateReward = null,
+    bool SamiDlcOnly = false)
 {
     public bool IsKingPiece => Category == CollectibleCategory.King;
 }
@@ -295,6 +310,19 @@ public sealed class CollectibleAggregate
     public decimal EliteBossDamageBonusFraction { get; init; }
     public int EliteBossFirstTurnEnergy { get; init; }
     public decimal EliteBossVictoryHealFraction { get; init; }
+
+    public int TurnStartSelfHpLoss { get; init; }
+    public int EveryTurnExtraDraw { get; init; }
+    public int TurnEndHeal { get; init; }
+    public decimal CombatStartMaxHpBlockFraction { get; init; }
+    public decimal LowHpTargetBonusDamageFraction { get; init; }
+    public decimal ExecuteNonBossHpFraction { get; init; }
+    public decimal CheatDeathHealFraction { get; init; }
+    public decimal SamiBonusPerParadigmFraction { get; init; }
+    public bool SamiDominionPenaltyHalved { get; init; }
+    public int SamiStrengthPerParadigm { get; init; }
+    public int SamiVictoryGoldPerParadigm { get; init; }
+    public bool HasAnmaWonder { get; init; }
 
     public bool HasKingThreePieceBonus => KingPieceCount >= 3;
 
@@ -862,7 +890,82 @@ public static class CollectibleCatalog
             CollectibleCategory.Offense,
             "「曾在薩卡茲戰場上獵獵作響的旗幟，越是面對強敵越顯鋒芒。」",
             "面對菁英或 Boss 戰鬥時，你的所有傷害額外 +25%、第 1 回合額外獲得 +1 點能量，且擊敗菁英／Boss 後額外回復 10% 最大生命。",
-            new() { EliteBossDamageBonusFraction = 0.25m, EliteBossFirstTurnEnergy = 1, EliteBossVictoryHealFraction = 0.10m })
+            new() { EliteBossDamageBonusFraction = 0.25m, EliteBossFirstTurnEnergy = 1, EliteBossVictoryHealFraction = 0.10m }),
+
+        // === ❄️ v0.17.0 探索者的銀凇止境 DLC 專屬 8 件藏品（合計 52 件，僅開啟銀凇 DLC 時加入抽池） ===
+        new(
+            "sami_night_gaze",
+            "「永夜的窺視」",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.Offense,
+            "「她轉身走向北地的那一刻，黑色的群山鋪陳於眼前，如她多年前所見的預兆。」",
+            "❄️ 銀凇 DLC：你的攻擊傷害 +30% 且每回合額外抽 1 張牌；代價是每回合開始固定流失 2 點生命（不致死，天然聯動國王套壓血！）。",
+            new() { AttackBonusFraction = 0.30m, EveryTurnExtraDraw = 1, TurnStartSelfHpLoss = 2 },
+            SamiDlcOnly: true),
+        new(
+            "sami_deadwood_echo",
+            "「枯木的回聲」",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.Defense,
+            "「擊鼓喚先靈，擊鼓通草木，擊鼓驅邪祟。一位又一位薩滿巫醫接過獸骨錘。」",
+            "❄️ 銀凇 DLC：每回合結束回復 4 點生命，且所有治療效果 +25%！",
+            new() { TurnEndHeal = 4, HealMultiplier = 1.25m },
+            SamiDlcOnly: true),
+        new(
+            "sami_living_wood",
+            "活木甲",
+            CollectibleRarity.Common,
+            CollectibleCategory.Defense,
+            "「薩滿們知曉樹木對於生存的執著，便會邀請樹木成為戰士的甲冑。」",
+            "❄️ 銀凇 DLC：每場戰鬥開始時，獲得等同於自身最大生命 25% 的厚重護甲！",
+            new() { CombatStartMaxHpBlockFraction = 0.25m },
+            SamiDlcOnly: true),
+        new(
+            "sami_hand_of_rupture",
+            "潰決之手",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.Offense,
+            "「砸開每一道裂痕，或者製造第一道裂痕。」",
+            "❄️ 銀凇 DLC：攻擊生命值 ≤50% 的敵人傷害 +30%；若受攻擊的非 Boss 敵人生命值 ≤15% 直接強制斬殺！",
+            new() { LowHpTargetBonusDamageFraction = 0.30m, ExecuteNonBossHpFraction = 0.15m },
+            SamiDlcOnly: true),
+        new(
+            "sami_hand_of_return",
+            "復還之手",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.Defense,
+            "「抑制死亡，喚醒生命。」",
+            "❄️ 銀凇 DLC：每場戰鬥首次承受致命傷害時免死鎖血，立刻回復 35% 最大生命並獲得 +15 護甲（每戰限 1 次）！",
+            new() { CheatDeathHealFraction = 0.35m },
+            SamiDlcOnly: true),
+        new(
+            "sami_paradigm_neutralizer",
+            "范式中和儀",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Defense,
+            "「事關對邪魔源頭的探索，各國終究交出了與內衛相關的穩定研究。」",
+            "❄️ 銀凇 DLC：本局每有 1 階生效中的坍縮範式，全隊攻擊與格擋各 +8%，且【國度】手牌減益效果減半！",
+            new() { SamiBonusPerParadigmFraction = 0.08m, SamiDominionPenaltyHalved = true },
+            SamiDlcOnly: true),
+        new(
+            "sami_ursus_blade",
+            "烏薩斯斷刃",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Offense,
+            "「他並非缺乏決心，只是在自決那一瞬間，身體的本能反應鑄成了不可挽回的裂口。」",
+            "❄️ 銀凇 DLC：本局每有 1 階生效中的坍縮範式，開戰獲得 +1 力量，且每場戰勝額外獲得 +8 金幣！",
+            new() { SamiStrengthPerParadigm = 1, SamiVictoryGoldPerParadigm = 8 },
+            SamiDlcOnly: true),
+        new(
+            "sami_anma_love",
+            "安瑪的愛",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.Economy,
+            "「祂確是愛你的，口袋裡那份重量便是佐證；可祂的愛飄忽又無常。」",
+            "❄️ 銀凇 DLC：收錄立即最大生命 +5，攻擊與格擋 +6%；每場戰鬥第 1 回合隨機觸發「安瑪的奇妙眷顧」（送額外能量／全敵易傷／厚甲／金幣）！",
+            new() { AttackBonusFraction = 0.06m, BlockBonusFraction = 0.06m, HasAnmaWonder = true },
+            ImmediateReward: new ContractSignupReward { MaxHpBonus = 5 },
+            SamiDlcOnly: true)
     ];
 
     private static readonly Dictionary<string, CollectibleDefinition> ById =
@@ -898,6 +1001,10 @@ public static class CollectibleCatalog
         int exhaustBlk = 0, exhaustDmg = 0, goldStartBlk = 0, goldStartBlkCap = 0;
         int first2PwrArt = 0, first2PwrBlk = 0, eliteBossEnergy = 0;
         decimal nonAtkBonus = 0m, eliteBossDmg = 0m, eliteBossHeal = 0m;
+        int turnSelfHpLoss = 0, everyTurnExtraDraw = 0, turnEndHeal = 0;
+        decimal startMaxHpBlkFrac = 0m, lowHpTargetDmg = 0m, execFrac = 0m, cheatDeathHeal = 0m, samiPerPara = 0m;
+        bool samiDomHalved = false, hasAnmaWonder = false;
+        int samiStrPerPara = 0, samiGoldPerPara = 0;
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (string id in ownedIds)
@@ -989,6 +1096,18 @@ public static class CollectibleCatalog
             eliteBossDmg += e.EliteBossDamageBonusFraction;
             eliteBossEnergy += e.EliteBossFirstTurnEnergy;
             eliteBossHeal += e.EliteBossVictoryHealFraction;
+            turnSelfHpLoss += e.TurnStartSelfHpLoss;
+            everyTurnExtraDraw += e.EveryTurnExtraDraw;
+            turnEndHeal += e.TurnEndHeal;
+            startMaxHpBlkFrac += e.CombatStartMaxHpBlockFraction;
+            lowHpTargetDmg += e.LowHpTargetBonusDamageFraction;
+            execFrac = Math.Max(execFrac, e.ExecuteNonBossHpFraction);
+            cheatDeathHeal = Math.Max(cheatDeathHeal, e.CheatDeathHealFraction);
+            samiPerPara += e.SamiBonusPerParadigmFraction;
+            if (e.SamiDominionPenaltyHalved) samiDomHalved = true;
+            samiStrPerPara += e.SamiStrengthPerParadigm;
+            samiGoldPerPara += e.SamiVictoryGoldPerParadigm;
+            if (e.HasAnmaWonder) hasAnmaWonder = true;
         }
 
         return new CollectibleAggregate
@@ -1060,20 +1179,28 @@ public static class CollectibleCatalog
             FirstTwoPowersBlock = first2PwrBlk,
             EliteBossDamageBonusFraction = eliteBossDmg,
             EliteBossFirstTurnEnergy = eliteBossEnergy,
-            EliteBossVictoryHealFraction = eliteBossHeal
+            EliteBossVictoryHealFraction = eliteBossHeal,
+            TurnStartSelfHpLoss = turnSelfHpLoss,
+            EveryTurnExtraDraw = everyTurnExtraDraw,
+            TurnEndHeal = turnEndHeal,
+            CombatStartMaxHpBlockFraction = startMaxHpBlkFrac,
+            LowHpTargetBonusDamageFraction = lowHpTargetDmg,
+            ExecuteNonBossHpFraction = execFrac,
+            CheatDeathHealFraction = cheatDeathHeal,
+            SamiBonusPerParadigmFraction = samiPerPara,
+            SamiDominionPenaltyHalved = samiDomHalved,
+            SamiStrengthPerParadigm = samiStrPerPara,
+            SamiVictoryGoldPerParadigm = samiGoldPerPara,
+            HasAnmaWonder = hasAnmaWonder
         };
     }
 
-    /// <summary>
-    /// 為單一玩家抽出不重複的收藏品候選（預設 3 選 1）。
-    /// 依稀有度加權（普通 48% / 稀有 34% / 傳說 18%），若已持有 1 件國王套則略微提高剩餘國王件權重。
-    /// </summary>
-    public static List<string> RollOffers(IReadOnlyCollection<string> ownedIds, Random rng, int count = 3)
+    public static List<string> RollOffers(IReadOnlyCollection<string> ownedIds, Random rng, int count = 3, bool samiDlcEnabled = false)
     {
         var ownedSet = new HashSet<string>(ownedIds ?? [], StringComparer.Ordinal);
         bool hasOneKing = ownedSet.Any(id => TryGet(id, out CollectibleDefinition d) && d.IsKingPiece);
 
-        var pool = All.Where(c => !ownedSet.Contains(c.Id)).ToList();
+        var pool = All.Where(c => !ownedSet.Contains(c.Id) && (!c.SamiDlcOnly || samiDlcEnabled)).ToList();
         var chosen = new List<CollectibleDefinition>(count);
 
         while (chosen.Count < count && pool.Count > 0)
@@ -1081,7 +1208,7 @@ public static class CollectibleCatalog
             int totalWeight = 0;
             foreach (CollectibleDefinition item in pool)
             {
-                totalWeight += GetWeight(item, hasOneKing);
+                totalWeight += GetWeight(item, hasOneKing, samiDlcEnabled);
             }
 
             int roll = rng.Next(totalWeight);
@@ -1089,7 +1216,7 @@ public static class CollectibleCatalog
             CollectibleDefinition picked = pool[^1];
             foreach (CollectibleDefinition item in pool)
             {
-                acc += GetWeight(item, hasOneKing);
+                acc += GetWeight(item, hasOneKing, samiDlcEnabled);
                 if (roll < acc)
                 {
                     picked = item;
@@ -1101,14 +1228,13 @@ public static class CollectibleCatalog
             pool.Remove(picked);
         }
 
-        // 高稀有度排右側，視覺上更有開箱壓軸感
         return chosen
             .OrderBy(c => c.Rarity)
             .Select(c => c.Id)
             .ToList();
     }
 
-    private static int GetWeight(CollectibleDefinition item, bool hasOneKing)
+    private static int GetWeight(CollectibleDefinition item, bool hasOneKing, bool samiDlcEnabled)
     {
         int w = item.Rarity switch
         {
@@ -1121,6 +1247,11 @@ public static class CollectibleCatalog
         if (hasOneKing && item.IsKingPiece)
         {
             w += 18;
+        }
+
+        if (samiDlcEnabled && item.SamiDlcOnly)
+        {
+            w += 24;
         }
 
         return w;

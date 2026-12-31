@@ -67,18 +67,27 @@ internal static class TacticalAssetLoader
 
     public static Texture2D? LoadTexture(string fileName)
     {
-        if (Cache.TryGetValue(fileName, out Texture2D? cached))
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return null;
+        }
+
+        string cacheKey = fileName.Replace('\\', '/');
+        if (Cache.TryGetValue(cacheKey, out Texture2D? cached))
         {
             return cached;
         }
 
         try
         {
-            string fullPath = Path.Combine(AssetsDirectory, fileName);
+            string normalizedRel = fileName
+                .Replace('/', Path.DirectorySeparatorChar)
+                .Replace('\\', Path.DirectorySeparatorChar);
+            string fullPath = Path.Combine(AssetsDirectory, normalizedRel);
             if (!File.Exists(fullPath))
             {
                 Entry.Logger.Warn($"[{Entry.ModId}] Asset not found: {fullPath}");
-                Cache[fileName] = null;
+                Cache[cacheKey] = null;
                 return null;
             }
 
@@ -86,19 +95,17 @@ internal static class TacticalAssetLoader
             Error err = img.Load(fullPath);
             if (err != Error.Ok)
             {
-                Entry.Logger.Warn($"[{Entry.ModId}] Failed to load image {fileName}: {err}");
-                Cache[fileName] = null;
+                Entry.Logger.Warn($"[{Entry.ModId}] Failed to load image {fullPath}: {err}");
                 return null;
             }
 
             ImageTexture tex = ImageTexture.CreateFromImage(img);
-            Cache[fileName] = tex;
+            Cache[cacheKey] = tex;
             return tex;
         }
         catch (Exception ex)
         {
             Entry.Logger.Warn($"[{Entry.ModId}] Exception loading image {fileName}: {ex.Message}");
-            Cache[fileName] = null;
             return null;
         }
     }
@@ -166,6 +173,17 @@ internal static class TacticalAssetLoader
             MechaOverloadPower => LoadTexture("power_mecha_overload.png"),
             FireRotationPower => LoadTexture("power_fire_rotation.png"),
             SharedLogisticsPower => LoadTexture("power_shared_logistics.png"),
+            SamiWillIceWallPower => LoadTexture("power_sami_will.png"),
+            SamiEntropyTreeScarPower => LoadTexture("power_sami_entropy.png"),
+            SamiGardenerBarrierPower => LoadTexture("power_sami_gardener.png"),
+            SamiSandsTwinKingPower => LoadTexture("power_sami_sands.png"),
+            SamiNonlinearAccelPower => LoadTexture("power_sami_nonlinear.png"),
+            SamiEmotionalEntityPower => LoadTexture("sami/chaos_4.png"),
+            SamiDominionHandPower => LoadTexture("power_sami_dominion.png"),
+            SamiNurseryPollutionPower => LoadTexture("power_sami_gardener.png"),
+            SamiWillBossCorePower => LoadTexture("power_sami_will.png"),
+            SamiWillChargingPower => LoadTexture("power_frostnova.png"),
+            SamiIceCrystalPower => LoadTexture("power_chill.png"),
             _ => null
         };
 
@@ -1552,11 +1570,33 @@ public sealed class NervousImpairmentPower : ModPowerTemplate
         int burstWeak = 0;
         int burstFrail = 0;
         IRunState? runState = Owner.CombatState?.RunState;
+        bool isAlterNervous = false;
         if (runState != null && Entry.TryGetContractState(runState, out ContractRunState? contracts) && contracts != null)
         {
             if (contracts.NervousImpairmentBurstDamage > 0) burstDamage = contracts.NervousImpairmentBurstDamage;
             burstWeak = contracts.NervousImpairmentBurstWeak;
             burstFrail = contracts.NervousImpairmentBurstFrail;
+            isAlterNervous = contracts.Sami.IsAlterSigned("nervous_impairment");
+        }
+
+        // 【異格】深淵神經崩壞：開啟銀凇 DLC 時爆條同步推進坍縮值 +1！
+        if (isAlterNervous && runState is RunState concreteNervous && Entry.IsAuthoritativeHost() &&
+            Entry.TryGetContractState(concreteNervous, out ContractRunState? nSt) && nSt is { Sami.Enabled: true })
+        {
+            SamiCollapseTransition? tr = null;
+            Entry.ContractState.Modify(concreteNervous, s =>
+            {
+                int seed = HashCode.Combine(concreteNervous.Rng.StringSeed, "alter_nervous", concreteNervous.TotalFloor, s.Sami.CollapseValue);
+                tr = SamiCollapseEngine.AdjustCollapse(s.Sami, +1, seed);
+            });
+            if (tr != null)
+            {
+                ContractMultiplayerSync.BroadcastFromHost(Entry.GetOrCreateContractState(concreteNervous));
+                await DifficultyCombatModel.SyncConvergenceMaxHpAsync(concreteNervous);
+                SamiVisualsAndMapOverlay.PlayCollapseTransitionAnimation(tr);
+                SamiVisualsAndMapOverlay.RefreshMapDominionVisuals();
+                DifficultyHudPanel.RefreshActive();
+            }
         }
 
         _bursting = true;
@@ -1730,6 +1770,14 @@ public sealed class DeflectionFieldPower : ModPowerTemplate
             if (Owner.IsAlive && Owner.Side == CombatSide.Enemy && !CustomPowerHelpers.IsAbyssModeActive(Owner.CombatState?.RunState))
             {
                 await CreatureCmd.Stun(Owner);
+                if (Entry.TryGetContractState(Owner.CombatState?.RunState, out ContractRunState? dfSt) &&
+                    dfSt != null && dfSt.Sami.IsAlterSigned("deflection_field") && Owner.CombatState != null)
+                {
+                    foreach (Creature e in Owner.CombatState.HittableEnemies.Where(x => x.IsAlive).ToList())
+                    {
+                        await PowerCmd.Apply<VulnerablePower>(choiceContext, e, 2, Owner, null);
+                    }
+                }
             }
 
             await PowerCmd.Remove(this);
@@ -2176,13 +2224,8 @@ public sealed class FrostNovaPower : ModPowerTemplate
             return;
         }
 
+        // ChillPower 本體已於 AfterApplied / AfterPowerAmountChanged 自動判定滿 5 層轉化【凍結】，全來源統一生效！
         await PowerCmd.Apply<ChillPower>(choiceContext, target, 1, applier, null);
-
-        if (target.IsAlive && target.GetPowerAmount<ChillPower>() >= 5)
-        {
-            await PowerCmd.Remove<ChillPower>(target);
-            await PowerCmd.Apply<FrozenPower>(choiceContext, target, 1, applier, null);
-        }
     }
 
     public override async Task AfterSideTurnStart(
@@ -2266,10 +2309,13 @@ public sealed class FrostNovaPower : ModPowerTemplate
 }
 
 /// <summary>
-/// 自訂狀態 22（霜星衍生負面）：寒冷（永續；每層使玩家造成傷害降低 10%，疊滿 5 層立刻轉化為【凍結】）
+/// 自訂狀態 22（霜星／薩米共用負面）：寒冷（永續；每層使玩家造成傷害降低 10%，任何來源疊滿 5 層立刻自動轉化為【凍結】）
 /// </summary>
 public sealed class ChillPower : ModPowerTemplate
 {
+    public const int FreezeThreshold = 5;
+    private bool _convertingToFrozen;
+
     public override PowerType Type => PowerType.Debuff;
     public override PowerStackType StackType => PowerStackType.Counter;
 
@@ -2301,6 +2347,54 @@ public sealed class ChillPower : ModPowerTemplate
         }
 
         return Math.Max(0.10m, 1m - (Amount * 0.10m));
+    }
+
+    public override async Task AfterApplied(Creature? applier, CardModel? cardSource)
+    {
+        await TryConvertToFrozenAsync(new BlockingPlayerChoiceContext(), applier);
+    }
+
+    public override async Task AfterPowerAmountChanged(
+        PlayerChoiceContext choiceContext,
+        PowerModel power,
+        decimal amount,
+        Creature? applier,
+        CardModel? cardSource)
+    {
+        if (ReferenceEquals(power, this) && amount > 0m)
+        {
+            await TryConvertToFrozenAsync(choiceContext, applier);
+        }
+    }
+
+    private async Task TryConvertToFrozenAsync(PlayerChoiceContext choiceContext, Creature? applier)
+    {
+        if (_convertingToFrozen || Owner == null || !Owner.IsAlive || Amount < FreezeThreshold)
+        {
+            return;
+        }
+
+        _convertingToFrozen = true;
+        try
+        {
+            Flash();
+            int remaining = Amount - FreezeThreshold;
+            if (remaining <= 0)
+            {
+                await PowerCmd.Remove(this);
+            }
+            else
+            {
+                SetAmount(remaining);
+                InvokeDisplayAmountChanged();
+            }
+
+            await PowerCmd.Apply<FrozenPower>(choiceContext, Owner, 1, applier, null);
+        }
+        finally
+        {
+            _convertingToFrozen = false;
+        }
     }
 }
 
@@ -2553,6 +2647,12 @@ public sealed class SarkazSentinelPower : ModPowerTemplate
         int playerCount = Math.Max(1, combatState.PlayerCreatures.Count);
         decimal blkGain = blkBase * playerCount;
         await PowerCmd.Apply<StrengthPower>(choiceContext, aliveEnemies, strGain, Owner, null);
+        bool isAlterSentinel = Entry.TryGetContractState(combatState.RunState, out ContractRunState? senSt) &&
+                               senSt != null && senSt.Sami.IsAlterSigned("sarkaz_sentinel");
+        if (isAlterSentinel)
+        {
+            await PowerCmd.Apply<ArtifactPower>(choiceContext, aliveEnemies, 1, Owner, null);
+        }
         foreach (Creature enemy in aliveEnemies)
         {
             await CreatureCmd.GainBlock(enemy, blkGain, ValueProp.Unpowered, null, fast: true);
@@ -2723,6 +2823,14 @@ public sealed class VolatileSlugPower : ModPowerTemplate
         if (alivePlayers.Count > 0)
         {
             await CreatureCmd.Damage(choiceContext, alivePlayers, Amount, ValueProp.Unpowered, Owner);
+            if (Entry.TryGetContractState(combatState.RunState, out ContractRunState? slugSt) &&
+                slugSt != null && slugSt.Sami.IsAlterSigned("volatile_slug"))
+            {
+                foreach (Creature p in alivePlayers.Where(x => x.IsAlive))
+                {
+                    await PowerCmd.Apply<WeakPower>(choiceContext, p, 1, Owner, null);
+                }
+            }
         }
     }
 }
@@ -3092,12 +3200,35 @@ public sealed class MechaOverloadPower : ModPowerTemplate
 }
 
 /// <summary>
-/// 為受【高壓鎖定】標記的卡牌加上專屬紅金戰術外框與頂端徽章特效。
+/// 為受【高壓鎖定】標記的卡牌加上 Nano Banana 專屬紅金戰術準星發光外框與頂端徽章特效。
 /// </summary>
 [HarmonyPatch(typeof(NCard), nameof(NCard.UpdateVisuals))]
 internal static class MechaLockdownCardVisualPatch
 {
     private const string VfxNodeName = "ActDiffMechaLockVfx";
+    private static Shader? _lockAuraShader;
+
+    private static Shader GetLockAuraShader()
+    {
+        if (_lockAuraShader != null) return _lockAuraShader;
+        _lockAuraShader = new Shader
+        {
+            Code = """
+shader_type canvas_item;
+render_mode blend_add;
+
+uniform vec4 tint_color : source_color = vec4(1.0, 0.95, 0.90, 1.0);
+uniform float pulse_speed = 3.2;
+
+void fragment() {
+    vec4 tex = texture(TEXTURE, UV);
+    float pulse = 0.82 + 0.24 * sin(TIME * pulse_speed);
+    COLOR = vec4(tex.rgb * tint_color.rgb * pulse, clamp(tex.a * tint_color.a, 0.0, 1.0));
+}
+"""
+        };
+        return _lockAuraShader;
+    }
 
     private static void Postfix(NCard __instance)
     {
@@ -3128,25 +3259,28 @@ internal static class MechaLockdownCardVisualPatch
         existing.Visible = true;
         existing.MoveToFront();
 
-        PanelContainer? frame = existing.GetNodeOrNull<PanelContainer>("LockFrame");
+        PanelContainer? dimOverlay = existing.GetNodeOrNull<PanelContainer>("LockDim");
+        TextureRect? frameTex = existing.GetNodeOrNull<TextureRect>("LockAuraTex");
         Label? badge = existing.GetNodeOrNull<Label>("LockBadge/LockBadgeText");
         PanelContainer? badgeBox = existing.GetNodeOrNull<PanelContainer>("LockBadge");
 
-        if (frame != null)
+        if (dimOverlay != null)
         {
-            frame.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+            dimOverlay.Visible = capReached;
+        }
+
+        if (frameTex != null)
+        {
+            Texture2D? tex = TacticalAssetLoader.LoadTexture("sami/vfx_card_lockdown.png");
+            frameTex.Texture = tex;
+            frameTex.Visible = tex != null;
+            if (frameTex.Material is ShaderMaterial mat)
             {
-                BgColor = capReached ? new Color(0.28f, 0.03f, 0.05f, 0.34f) : new Color(0.95f, 0.28f, 0.16f, 0.10f),
-                BorderColor = capReached ? TacticalTheme.CrimsonBright : new Color(1.0f, 0.45f, 0.18f, 0.96f),
-                BorderWidthTop = 4,
-                BorderWidthBottom = 4,
-                BorderWidthLeft = 4,
-                BorderWidthRight = 4,
-                CornerRadiusTopLeft = 14,
-                CornerRadiusTopRight = 14,
-                CornerRadiusBottomLeft = 14,
-                CornerRadiusBottomRight = 14
-            });
+                mat.SetShaderParameter("tint_color", capReached
+                    ? new Color(1.30f, 0.42f, 0.42f, 1.0f)
+                    : new Color(1.12f, 0.98f, 0.90f, 0.96f));
+                mat.SetShaderParameter("pulse_speed", capReached ? 5.2f : 2.8f);
+            }
         }
 
         if (badgeBox != null)
@@ -3182,15 +3316,38 @@ internal static class MechaLockdownCardVisualPatch
             ZIndex = 12
         };
 
-        // 對應 NCard 標準尺寸（約 300x422，中心對齊）
-        var frame = new PanelContainer
+        // 達上限時的微暗警示遮罩
+        var dim = new PanelContainer
         {
-            Name = "LockFrame",
+            Name = "LockDim",
             Position = new Vector2(-152f, -214f),
             Size = new Vector2(304f, 428f),
+            Visible = false,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        root.AddChild(frame);
+        dim.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.28f, 0.03f, 0.05f, 0.34f),
+            CornerRadiusTopLeft = 14,
+            CornerRadiusTopRight = 14,
+            CornerRadiusBottomLeft = 14,
+            CornerRadiusBottomRight = 14
+        });
+        root.AddChild(dim);
+
+        // Nano Banana 紅金戰術高壓鎖定外框（Additive 發光脈動）
+        var mat = new ShaderMaterial { Shader = GetLockAuraShader() };
+        var auraTex = new TextureRect
+        {
+            Name = "LockAuraTex",
+            Position = new Vector2(-164f, -226f),
+            Size = new Vector2(328f, 452f),
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.Scale,
+            Material = mat,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        root.AddChild(auraTex);
 
         var badge = new PanelContainer
         {

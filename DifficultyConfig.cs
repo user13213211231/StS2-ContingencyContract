@@ -71,12 +71,22 @@ public sealed class DifficultyRunConfig
     /// </summary>
     public bool AbyssModeEnabled { get; set; }
 
+    /// <summary>
+    /// 已啟用的可選主題 DLC 擴充包 ID 清單（例如 "sami_is4" = 探索者的銀凇止境）。
+    /// </summary>
+    public List<string> EnabledDlcIds { get; set; } = [];
+
+    [JsonIgnore]
+    public bool SamiDlcEnabled =>
+        EnabledDlcIds != null && EnabledDlcIds.Contains(SamiDlcCatalog.SamiDlcId, StringComparer.Ordinal);
+
     [JsonIgnore]
     public bool HasAnySupportContract => !AbyssModeEnabled && EnabledSupportIds is { Count: > 0 };
 
     [JsonIgnore]
     public bool HasAnyActiveRule =>
         AbyssModeEnabled ||
+        SamiDlcEnabled ||
         HpBonusBp > 0 ||
         AttackBonusBp > 0 ||
         BlockBonusBp > 0 ||
@@ -119,6 +129,11 @@ public sealed class DifficultyRunConfig
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
 
+        EnabledDlcIds = (EnabledDlcIds ?? [])
+            .Where(id => string.Equals(id, SamiDlcCatalog.SamiDlcId, StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
         if (AbyssModeEnabled && ContractIntervalFloors <= 0)
         {
             ContractIntervalFloors = DefaultContractIntervalFloors;
@@ -138,6 +153,7 @@ public sealed class DifficultyRunConfig
             AttackMaxSingleHitDamage = AttackMaxSingleHitDamage,
             ContractIntervalFloors = ContractIntervalFloors,
             EnabledSupportIds = [.. EnabledSupportIds],
+            EnabledDlcIds = [.. EnabledDlcIds],
             Locked = Locked,
             AbyssModeEnabled = AbyssModeEnabled
         };
@@ -198,6 +214,7 @@ public sealed class DifficultyDefaults
     public int AttackMaxSingleHitDamage { get; set; }
     public int ContractIntervalFloors { get; set; } = DifficultyRunConfig.DefaultContractIntervalFloors;
     public List<string> EnabledSupportIds { get; set; } = [];
+    public List<string> EnabledDlcIds { get; set; } = [];
     public bool AbyssModeEnabled { get; set; }
     /// <summary>局內戰術 HUD 貼邊方向（true = 右側貼邊，false = 左側貼邊）。</summary>
     public bool HudDockRight { get; set; } = true;
@@ -225,6 +242,10 @@ public sealed class DifficultyDefaults
                 .Where(id => !string.IsNullOrWhiteSpace(id) && SupportContractCatalog.TryGet(id, out _))
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
+        EnabledDlcIds = (EnabledDlcIds ?? [])
+            .Where(id => string.Equals(id, SamiDlcCatalog.SamiDlcId, StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
         if (AbyssModeEnabled && ContractIntervalFloors <= 0)
         {
             ContractIntervalFloors = DifficultyRunConfig.DefaultContractIntervalFloors;
@@ -245,6 +266,7 @@ public sealed class DifficultyDefaults
             AttackMaxSingleHitDamage = AttackMaxSingleHitDamage,
             ContractIntervalFloors = ContractIntervalFloors,
             EnabledSupportIds = [.. EnabledSupportIds],
+            EnabledDlcIds = [.. EnabledDlcIds],
             Locked = false,
             AbyssModeEnabled = AbyssModeEnabled
         };
@@ -265,6 +287,10 @@ public sealed class DifficultyDefaults
                 .Where(id => !string.IsNullOrWhiteSpace(id) && SupportContractCatalog.TryGet(id, out _))
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
+        EnabledDlcIds = (config.EnabledDlcIds ?? [])
+            .Where(id => string.Equals(id, SamiDlcCatalog.SamiDlcId, StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
     }
 }
 

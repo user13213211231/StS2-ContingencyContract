@@ -27,9 +27,11 @@ public static class AbyssProtocolEngine
     /// </summary>
     public static (ContractDefinition? Chosen, List<ContractFamily> Candidates) RollUnsignedApexProtocol(
         IEnumerable<string>? selectedTagIds,
-        Random rng)
+        Random rng,
+        bool samiDlcEnabled = false)
     {
         var signedFamilies = new HashSet<string>(StringComparer.Ordinal);
+        bool hasSignedDlcEnding = false;
         if (selectedTagIds != null)
         {
             foreach (string id in selectedTagIds)
@@ -37,12 +39,20 @@ public static class AbyssProtocolEngine
                 if (ContractCatalog.TryGet(id, out ContractDefinition def))
                 {
                     signedFamilies.Add(def.FamilyId);
+                    if (def.Category == ContractCategory.DlcEnding)
+                    {
+                        hasSignedDlcEnding = true;
+                    }
                 }
             }
         }
 
         var candidates = ContractCatalog.Families
-            .Where(f => f.IsApex && f.Tiers.Count > 0 && !signedFamilies.Contains(f.FamilyId))
+            .Where(f => f.IsApex &&
+                        f.Tiers.Count > 0 &&
+                        !signedFamilies.Contains(f.FamilyId) &&
+                        (!f.SamiDlcOnly || samiDlcEnabled) &&
+                        (!hasSignedDlcEnding || f.Category != ContractCategory.DlcEnding))
             .ToList();
 
         if (candidates.Count == 0)
@@ -443,7 +453,7 @@ public static class AbyssProtocolRouletteOverlay
         int apexSeed = HashCode.Combine(runState.Rng.StringSeed, "abyss_final_apex", contracts.SelectedTagIds.Count);
         var apexRng = new Random(apexSeed);
         (ContractDefinition? chosenApex, List<ContractFamily> candidates) =
-            AbyssProtocolEngine.RollUnsignedApexProtocol(contracts.SelectedTagIds, apexRng);
+            AbyssProtocolEngine.RollUnsignedApexProtocol(contracts.SelectedTagIds, apexRng, contracts.Sami.Enabled);
 
         ContractFamily? winningFamily = null;
         if (chosenApex != null && ContractCatalog.TryGetFamily(chosenApex.FamilyId, out ContractFamily fam))

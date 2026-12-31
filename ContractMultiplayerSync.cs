@@ -297,6 +297,11 @@ internal static class ContractMultiplayerSync
 
         AbyssBossSyncMessage msg = context.Message;
         bool isHostIngest = context.IsHostIngest;
+        if (string.Equals(msg.Action, "launch_sami_will", StringComparison.Ordinal))
+        {
+            Callable.From(SamiEndingBossOverlay.OnMultiplayerLaunchReceived).CallDeferred();
+            return;
+        }
         Callable.From(() => AbyssProtocolRouletteOverlay.OnMultiplayerSyncReceived(msg, isHostIngest)).CallDeferred();
     }
 

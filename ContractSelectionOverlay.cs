@@ -72,7 +72,7 @@ public static class ContractSelectionOverlay
             int seed = HashCode.Combine(runState.Rng.StringSeed, targetMilestone, state.SelectedTagIds.Count);
             var rng = new Random(seed);
             bool isMultiplayer = runState.Players.Count >= 2;
-            List<string> offerFamilies = ContractCatalog.RollOfferFamilyIds(state.SelectedTagIds, rng, isMultiplayer, 3);
+            List<string> offerFamilies = ContractCatalog.RollOfferFamilyIds(state.SelectedTagIds, rng, isMultiplayer, 3, config.SamiDlcEnabled);
 
             if (offerFamilies.Count == 0)
             {
@@ -83,10 +83,14 @@ public static class ContractSelectionOverlay
                     s.PendingOfferFamilyIds.Clear();
                     s.PendingOfferTierIndices.Clear();
                     s.PendingVotes.Clear();
+                    s.Sami.PendingOfferAlterFamilyIds.Clear();
                 });
                 ContractMultiplayerSync.BroadcastFromHost(Entry.GetOrCreateContractState(runState));
                 return;
             }
+
+            int alterSeed = HashCode.Combine(runState.Rng.StringSeed, "alter_roll", targetMilestone, state.Sami.CollapseValue);
+            List<string> alterOfferIds = SamiCollapseEngine.RollAlterOfferFamilyIds(offerFamilies, state.Sami, config.AbyssModeEnabled, alterSeed);
 
             Entry.ContractState.Modify(runState, s =>
             {
@@ -94,6 +98,7 @@ public static class ContractSelectionOverlay
                 s.PendingOfferFamilyIds = offerFamilies;
                 s.PendingOfferTierIndices = offerFamilies.ToDictionary(f => f, _ => 0, StringComparer.Ordinal);
                 s.PendingVotes.Clear();
+                s.Sami.PendingOfferAlterFamilyIds = alterOfferIds;
             });
 
             state = Entry.GetOrCreateContractState(runState);
@@ -574,13 +579,26 @@ public static class ContractSelectionOverlay
         var topMetaRow = new HBoxContainer();
         box.AddChild(topMetaRow);
 
+        ContractRunState initSt = Entry.GetOrCreateContractState(runState);
+        SamiAlterVariantDefinition alterDef = null!;
+        bool isAlterCard = initSt.Sami.IsOfferAlter(family.FamilyId) &&
+                           SamiDlcCatalog.TryGetAlterVariant(family.FamilyId, out alterDef!);
+
         var catLabel = new Label
         {
-            Text = family.IsApex ? "★ APEX // 終極協議" : $"// {family.CategoryLabel}",
+            Text = isAlterCard
+                ? (family.Category == ContractCategory.DlcEnding ? "⚡ ALTER // 異格 DLC 結局（唯一）" : "⚡ ALTER // 異格蛻變超限")
+                : (family.Category == ContractCategory.DlcEnding
+                    ? "❄️ DLC 結局 // 每局限定 1 項"
+                    : (family.IsApex ? "★ APEX // 終極協議" : $"// {family.CategoryLabel}")),
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
         catLabel.AddThemeFontSizeOverride("font_size", 12);
-        catLabel.AddThemeColorOverride("font_color", family.IsApex ? TacticalTheme.CrimsonBright : TacticalTheme.TextMuted);
+        catLabel.AddThemeColorOverride("font_color", isAlterCard
+            ? new Color(0.88f, 0.45f, 1.0f)
+            : (family.SamiDlcOnly
+                ? new Color(0.55f, 0.88f, 1.0f)
+                : (family.IsApex ? TacticalTheme.CrimsonBright : TacticalTheme.TextMuted)));
         topMetaRow.AddChild(catLabel);
 
         string tierRangeText = family.IsApex
@@ -614,22 +632,22 @@ public static class ContractSelectionOverlay
 
         var nameLabel = new Label
         {
-            Text = family.Name,
+            Text = isAlterCard ? alterDef.AlterName : family.Name,
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
         nameLabel.AddThemeFontSizeOverride("font_size", 20);
-        nameLabel.AddThemeColorOverride("font_color", TacticalTheme.TextPrimary);
+        nameLabel.AddThemeColorOverride("font_color", isAlterCard ? new Color(0.95f, 0.72f, 1.0f) : TacticalTheme.TextPrimary);
         titleRow.AddChild(nameLabel);
 
         var summaryLabel = new Label
         {
-            Text = family.Summary,
+            Text = isAlterCard ? alterDef.AlterSummary : family.Summary,
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             CustomMinimumSize = new Vector2(262f, 0f)
         };
         summaryLabel.AddThemeFontSizeOverride("font_size", 12);
-        summaryLabel.AddThemeColorOverride("font_color", TacticalTheme.TextMuted);
+        summaryLabel.AddThemeColorOverride("font_color", isAlterCard ? new Color(0.85f, 0.65f, 0.98f) : TacticalTheme.TextMuted);
         box.AddChild(summaryLabel);
 
         // 詞條來源分類標籤（方舟原作 / 方舟改編 / 尖塔原創）
@@ -723,7 +741,14 @@ public static class ContractSelectionOverlay
                                  string.Equals(myChoice, family.FamilyId, StringComparison.Ordinal);
             }
 
-            Color accent = localVotedThis ? TacticalTheme.SupportBlueBright : TacticalTheme.GetRiskAccent(tier.RiskLevel);
+            int effRisk = isAlterCard ? tier.RiskLevel + alterDef.ExtraRisk : tier.RiskLevel;
+            int effPts = isAlterCard
+                ? (int)DifficultyMath.RoundAwayFromZero(tier.ScorePoints * alterDef.ScoreMultiplier)
+                : tier.ScorePoints;
+
+            Color accent = localVotedThis
+                ? TacticalTheme.SupportBlueBright
+                : (isAlterCard ? new Color(0.82f, 0.34f, 1.0f) : TacticalTheme.GetRiskAccent(effRisk));
             card.AddThemeStyleboxOverride("panel", TacticalTheme.CreateContractCardStyle(accent, isHovered || localVotedThis));
 
             for (int i = 0; i < tierButtons.Count; i++)
@@ -741,7 +766,7 @@ public static class ContractSelectionOverlay
             {
                 child.QueueFree();
             }
-            badgeHolder.AddChild(TacticalTheme.CreateRiskBadge(tier.RiskLevel, tier.ScorePoints));
+            badgeHolder.AddChild(TacticalTheme.CreateRiskBadge(effRisk, effPts));
 
             if (isMultiplayer)
             {
@@ -750,7 +775,9 @@ public static class ContractSelectionOverlay
                 voteBadge.AddThemeColorOverride("font_color", cardVotes > 0 ? TacticalTheme.GoldBright : TacticalTheme.TextMuted);
             }
 
-            descLabel.Text = tier.Description;
+            descLabel.Text = isAlterCard
+                ? $"{tier.Description}\n\n⚡ {alterDef.AlterExtraDesc}"
+                : tier.Description;
 
             foreach (Node child in rewardHolder.GetChildren())
             {
@@ -794,24 +821,26 @@ public static class ContractSelectionOverlay
 
             if (!isMultiplayer)
             {
-                pickBtn.Text = family.IsApex
-                    ? $"簽署終極協議（+{tier.ScorePoints}）"
-                    : $"簽署 {tier.Name}（+{tier.ScorePoints}）";
+                pickBtn.Text = isAlterCard
+                    ? $"⚡ 簽署異格超限（+{effPts}）"
+                    : (family.IsApex
+                        ? $"簽署終極協議（+{effPts}）"
+                        : $"簽署 {tier.Name}（+{effPts}）");
                 TacticalTheme.ApplyButtonStyle(
                     pickBtn,
-                    tier.RiskLevel >= 3 ? TacticalButtonKind.CrimsonPrimary : TacticalButtonKind.GoldPrimary,
+                    effRisk >= 3 ? TacticalButtonKind.CrimsonPrimary : TacticalButtonKind.GoldPrimary,
                     14);
             }
             else
             {
                 pickBtn.Text = localVotedThis
-                    ? $"✓ 已投此詞條（Lv.{tier.RiskLevel} · {cardVotes} 票）"
-                    : $"投票給此詞條（Lv.{tier.RiskLevel}）";
+                    ? $"✓ 已投{(isAlterCard ? "異格" : "此詞條")}（Lv.{effRisk} · {cardVotes} 票）"
+                    : $"投票給{(isAlterCard ? "異格" : "此詞條")}（Lv.{effRisk}）";
                 TacticalTheme.ApplyButtonStyle(
                     pickBtn,
                     localVotedThis
                         ? TacticalButtonKind.SupportBlue
-                        : (tier.RiskLevel >= 3 ? TacticalButtonKind.CrimsonPrimary : TacticalButtonKind.GoldPrimary),
+                        : (effRisk >= 3 ? TacticalButtonKind.CrimsonPrimary : TacticalButtonKind.GoldPrimary),
                     14);
             }
         }
@@ -854,6 +883,10 @@ public static class ContractSelectionOverlay
         };
 
         RefreshCardVisuals();
+        if (isAlterCard)
+        {
+            SamiVisualsAndMapOverlay.PlayAlterCardGlitchReveal(card);
+        }
         return (card, RefreshCardVisuals);
     }
 
@@ -865,6 +898,19 @@ public static class ContractSelectionOverlay
             if (!string.IsNullOrEmpty(chosenTagId) && !state.SelectedTagIds.Contains(chosenTagId, StringComparer.Ordinal))
             {
                 state.SelectedTagIds.Add(chosenTagId);
+                if (ContractCatalog.TryGet(chosenTagId, out ContractDefinition signedDef) &&
+                    state.Sami.IsOfferAlter(signedDef.FamilyId))
+                {
+                    if (!state.Sami.SignedAlterFamilyIds.Contains(signedDef.FamilyId, StringComparer.Ordinal))
+                    {
+                        state.Sami.SignedAlterFamilyIds.Add(signedDef.FamilyId);
+                    }
+                    if (state.Sami.Enabled)
+                    {
+                        int fSeed = HashCode.Combine(runState.Rng.StringSeed, "alter_foldartal", milestone, signedDef.FamilyId);
+                        SamiCollapseEngine.GrantRandomFoldartal(state.Sami, fSeed);
+                    }
+                }
             }
             else if (string.IsNullOrEmpty(chosenTagId))
             {
@@ -876,6 +922,7 @@ public static class ContractSelectionOverlay
             state.PendingOfferFamilyIds.Clear();
             state.PendingOfferTierIndices.Clear();
             state.PendingVotes.Clear();
+            state.Sami.PendingOfferAlterFamilyIds.Clear();
         });
 
         ContractRunState updated = Entry.GetOrCreateContractState(runState);

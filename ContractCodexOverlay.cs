@@ -15,6 +15,7 @@ public static class ContractCodexOverlay
     private static readonly (string Label, ContractCategory? Filter)[] FilterTabs =
     [
         ("全部", null),
+        ("DLC 結局", ContractCategory.DlcEnding),
         ("終極協議", ContractCategory.Apex),
         ("敵方強化", ContractCategory.EnemyBuff),
         ("玩家限制", ContractCategory.PlayerLimit),

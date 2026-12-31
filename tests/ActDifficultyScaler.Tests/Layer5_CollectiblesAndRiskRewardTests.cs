@@ -12,7 +12,7 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
     [Fact]
     public void AllCollectibles_HaveUniqueIdsValidTextAndExpectedCount()
     {
-        Assert.Equal(44, CollectibleCatalog.All.Count);
+        Assert.Equal(52, CollectibleCatalog.All.Count);
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
         int kingPieces = 0;
@@ -192,9 +192,9 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
             Assert.Contains(enrage.Effects.PlayerStartPowers, p => p.PowerType.Name == "StrengthPower" && p.Amount == expectedStr);
         }
 
-        // v0.14.0 ~ v0.16.0 詞條家族總數與核心機制驗證（68 家族 / 135 階）
-        Assert.Equal(68, ContractCatalog.Families.Count);
-        Assert.Equal(135, ContractCatalog.All.Count);
+        // v0.14.0 ~ v0.17.0 詞條家族總數與核心機制驗證（72 家族 / 139 階，含 4 銀凇 DLC 終極協議）
+        Assert.Equal(72, ContractCatalog.Families.Count);
+        Assert.Equal(139, ContractCatalog.All.Count);
         Assert.True(ContractCatalog.TryGet("apex_frostnova_3", out ContractDefinition frost));
         Assert.Equal(10, frost.Effects.FrostNovaSingleTargetBlock);
         Assert.DoesNotContain(frost.Effects.EnemyStartPowers, p => p.PowerType == typeof(FrostNovaPower));
@@ -511,10 +511,10 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
         for (int trial = 0; trial < 1000; trial++)
         {
             var owned = new List<string>();
-            // 連續抽取直到抽空全部 36 件
-            for (int step = 0; step < 45; step++)
+            // 連續抽取直到抽空全部 52 件（含開啟銀凇 DLC）
+            for (int step = 0; step < 55; step++)
             {
-                List<string> offers = CollectibleCatalog.RollOffers(owned, rng, 3);
+                List<string> offers = CollectibleCatalog.RollOffers(owned, rng, 3, samiDlcEnabled: true);
                 if (owned.Count >= CollectibleCatalog.All.Count)
                 {
                     Assert.Empty(offers);
@@ -806,5 +806,286 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
         Assert.Equal(0.25m, agg.EliteBossDamageBonusFraction);
         Assert.Equal(1, agg.EliteBossFirstTurnEnergy);
         Assert.Equal(0.10m, agg.EliteBossVictoryHealFraction);
+    }
+
+    [Fact]
+    public void V017_SamiIs4Dlc_CollapseParadigms_FoldartalSynergy_AlterVariants_AndAssets()
+    {
+        // 1. 驗證全部官方 IS#4 貼圖已下載存在且為有效 PNG
+        string assetsDir = Path.Combine(TestRuntimeSetup.ModProjectRoot, "assets");
+        foreach (SamiParadigmDefinition p in SamiDlcCatalog.Paradigms)
+        {
+            string full = Path.Combine(assetsDir, p.ChaosIconFile.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(full), $"缺少坍縮範式官方圖示：{full}");
+        }
+        foreach (SamiFoldartalDefinition f in SamiDlcCatalog.Foldartals)
+        {
+            string full = Path.Combine(assetsDir, f.IconFile.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(full), $"缺少密文板官方圖示：{full}");
+        }
+
+        // 2. DLC 隔離驗證：關閉銀凇 DLC 時絕不抽出 4 大薩米終極協議與 8 件薩米藏品
+        var rng = new Random(20261231);
+        for (int i = 0; i < 120; i++)
+        {
+            var offersOff = ContractCatalog.RollOfferFamilyIds([], rng, isMultiplayer: true, count: 3, samiDlcEnabled: false);
+            Assert.All(offersOff, fid => Assert.False(SamiDlcCatalog.IsSamiDlcContractFamily(fid)));
+
+            var colOff = CollectibleCatalog.RollOffers([], rng, count: 3, samiDlcEnabled: false);
+            Assert.All(colOff, cid =>
+            {
+                Assert.True(CollectibleCatalog.TryGet(cid, out CollectibleDefinition d));
+                Assert.False(d.SamiDlcOnly);
+            });
+        }
+
+        // 3. 坍縮值循環：開局初始化、戰鬥損血累積、自動抽取／深化至上限（4 種 × Lv.2 = 8 階）與趨同性生命連動
+        var state = new ContractRunState();
+        SamiCollapseEngine.InitializeForNewRun(state.Sami);
+        Assert.True(state.Sami.Enabled);
+        Assert.Contains("totem_a_l1", state.Sami.OwnedFoldartals);
+        Assert.Contains("totem_b_e1", state.Sami.OwnedFoldartals);
+
+        // 單人每承受 5 次破甲損血推 1 點坍縮值
+        for (int hit = 1; hit <= 15; hit++)
+        {
+            SamiCollapseEngine.RecordPlayerUnblockedHit(state.Sami, playerCount: 1, seed: hit * 101);
+        }
+        Assert.Equal(3, state.Sami.CollapseValue);
+        Assert.Equal(1, state.Sami.CollapseLevel);
+        Assert.Equal(1, SamiCollapseEngine.GetTotalParadigmLevels(state.Sami));
+
+        // 推滿 24 點（8 級）：最多同時 4 種、全部深化至 Lv.2
+        SamiCollapseEngine.AdjustCollapse(state.Sami, +21, seed: 777);
+        Assert.Equal(24, state.Sami.CollapseValue);
+        Assert.Equal(8, state.Sami.CollapseLevel);
+        Assert.Equal(4, state.Sami.ActiveParadigms.Count);
+        Assert.Equal(8, SamiCollapseEngine.GetTotalParadigmLevels(state.Sami));
+
+        // 4. 密文板「到來 ＋ 巡視」必觸發柯瓦狄協語：降坍縮值 -5、清國度並自動消退範式！
+        state.Sami.DominionMapCoords.AddRange(["0,1", "1,2", "2,3", "3,4", "4,5"]);
+        SamiFoldartalDeclareResult decl = SamiCollapseEngine.DeclareFoldartal(state.Sami, "totem_a_l1", "totem_b_e1", seed: 999);
+        Assert.True(decl.Success);
+        Assert.True(decl.TriggeredSynergy);
+        Assert.Equal(-5, decl.CollapseDelta);
+        Assert.Equal(19, state.Sami.CollapseValue);
+        Assert.Equal(6, state.Sami.CollapseLevel);
+        Assert.Equal(6, SamiCollapseEngine.GetTotalParadigmLevels(state.Sami));
+        Assert.Single(state.Sami.DominionMapCoords);
+
+        // 趨同性消耗扣血上限隨坍縮值上升與下降正確加減（每 3 點扣 4 / 7）
+        state.Sami.ActiveParadigms[SamiDlcCatalog.ParadigmConvergence] = 2;
+        int lossAt19 = SamiCollapseEngine.CalculateDesiredConvergenceMaxHpLoss(state.Sami);
+        Assert.Equal((19 / 3) * 7, lossAt19);
+        SamiCollapseEngine.AdjustCollapse(state.Sami, -19, seed: 555);
+        Assert.Equal(0, SamiCollapseEngine.CalculateDesiredConvergenceMaxHpLoss(state.Sami));
+
+        // 4b. 坍縮增速驗證：5N 破甲、無每 5 層自然推進、進入新幕必 +3
+        Assert.Equal(5, SamiCollapseEngine.GetDamageHitsPerCollapse(1));
+        Assert.Equal(10, SamiCollapseEngine.GetDamageHitsPerCollapse(2));
+        Assert.Equal(15, SamiCollapseEngine.GetDamageHitsPerCollapse(3));
+        Assert.Equal(20, SamiCollapseEngine.GetDamageHitsPerCollapse(4));
+        var paceSami = new SamiRunState();
+        SamiCollapseEngine.InitializeForNewRun(paceSami);
+        Assert.Null(SamiCollapseEngine.ProcessFloorProgression(paceSami, totalFloor: 5, actIndex: 0, seed: 11));
+        Assert.Null(SamiCollapseEngine.ProcessFloorProgression(paceSami, totalFloor: 15, actIndex: 0, seed: 12));
+        Assert.Equal(0, paceSami.CollapseValue);
+        var act2Tr = SamiCollapseEngine.ProcessFloorProgression(paceSami, totalFloor: 18, actIndex: 1, seed: 13);
+        Assert.NotNull(act2Tr);
+        Assert.Equal(3, paceSami.CollapseValue);
+        Assert.Equal(1, paceSami.CollapseLevel);
+
+        // 4c. 全數 8 項坍縮範式已移除正面增益
+        Assert.All(SamiDlcCatalog.Paradigms, p => Assert.True(string.IsNullOrEmpty(p.BenefitSummary)));
+
+        // 4d. DLC 結局獨立分類（ContractCategory.DlcEnding）且每局嚴格唯一互斥
+        foreach (string endId in new[] { SamiDlcCatalog.ApexSamiWillId, SamiDlcCatalog.ApexSamiEntropyId, SamiDlcCatalog.ApexSamiGardenerId, SamiDlcCatalog.ApexSamiSandsId })
+        {
+            Assert.True(ContractCatalog.TryGetFamily(endId, out ContractFamily fam));
+            Assert.Equal(ContractCategory.DlcEnding, fam.Category);
+        }
+        for (int i = 0; i < 80; i++)
+        {
+            var offersWithEnding = ContractCatalog.RollOfferFamilyIds(["apex_sami_will_3"], rng, isMultiplayer: true, count: 3, samiDlcEnabled: true);
+            Assert.All(offersWithEnding, fid => Assert.False(SamiDlcCatalog.IsSamiDlcContractFamily(fid)));
+
+            (ContractDefinition? abyssPick, List<ContractFamily> abyssCands) =
+                AbyssProtocolEngine.RollUnsignedApexProtocol(["apex_sami_will_3"], rng, samiDlcEnabled: true);
+            Assert.All(abyssCands, f => Assert.NotEqual(ContractCategory.DlcEnding, f.Category));
+            if (abyssPick != null) Assert.NotEqual(ContractCategory.DlcEnding, abyssPick.Category);
+        }
+
+        // 5. 異格蛻變（含 4 大薩米 Boss）：簽署異格後風險 +1、分數 ×1.6 並自動疊加額外效果！
+        Assert.Equal(10, SamiDlcCatalog.AlterVariants.Count);
+        foreach (string bossId in new[] { SamiDlcCatalog.ApexSamiWillId, SamiDlcCatalog.ApexSamiEntropyId, SamiDlcCatalog.ApexSamiGardenerId, SamiDlcCatalog.ApexSamiSandsId })
+        {
+            Assert.True(SamiDlcCatalog.TryGetAlterVariant(bossId, out _), $"缺少 Boss 異格定義：{bossId}");
+        }
+
+        var alterState = new ContractRunState
+        {
+            SelectedTagIds = ["apex_sami_will_3"]
+        };
+        int normalRisk = alterState.TotalRiskLevel;
+        int normalScore = alterState.BaseContractScore;
+        decimal normalHp = alterState.ExtraEnemyHpBonusFraction;
+
+        alterState.Sami.SignedAlterFamilyIds.Add(SamiDlcCatalog.ApexSamiWillId);
+        Assert.Equal(normalRisk + 1, alterState.TotalRiskLevel);
+        Assert.Equal((int)DifficultyMath.RoundAwayFromZero(normalScore * 1.60m), alterState.BaseContractScore);
+        Assert.Equal(normalHp + 0.15m, alterState.ExtraEnemyHpBonusFraction);
+
+        // 6. 8 件薩米藏品聚合檢驗
+        string[] samiCols =
+        [
+            "sami_night_gaze", "sami_deadwood_echo", "sami_living_wood", "sami_hand_of_rupture",
+            "sami_hand_of_return", "sami_paradigm_neutralizer", "sami_ursus_blade", "sami_anma_love"
+        ];
+        CollectibleAggregate sAgg = CollectibleCatalog.Aggregate(samiCols);
+        Assert.Equal(8, sAgg.OwnedCount);
+        Assert.Equal(2, sAgg.TurnStartSelfHpLoss);
+        Assert.Equal(1, sAgg.EveryTurnExtraDraw);
+        Assert.Equal(4, sAgg.TurnEndHeal);
+        Assert.Equal(0.25m, sAgg.CombatStartMaxHpBlockFraction);
+        Assert.Equal(0.30m, sAgg.LowHpTargetBonusDamageFraction);
+        Assert.Equal(0.15m, sAgg.ExecuteNonBossHpFraction);
+        Assert.Equal(0.35m, sAgg.CheatDeathHealFraction);
+        Assert.Equal(0.08m, sAgg.SamiBonusPerParadigmFraction);
+        Assert.True(sAgg.SamiDominionPenaltyHalved);
+        Assert.Equal(1, sAgg.SamiStrengthPerParadigm);
+        Assert.Equal(8, sAgg.SamiVictoryGoldPerParadigm);
+        Assert.True(sAgg.HasAnmaWonder);
+
+        // 7. 次數盾與受擊門檻依玩家人數動態縮放驗證
+        Assert.Equal(5, SamiCollapseEngine.GetGardenerBarrierStacks(1, isAlter: false));
+        Assert.Equal(14, SamiCollapseEngine.GetGardenerBarrierStacks(4, isAlter: false));
+        Assert.Equal(7, SamiCollapseEngine.GetGardenerBarrierStacks(1, isAlter: true));
+        Assert.Equal(19, SamiCollapseEngine.GetGardenerBarrierStacks(4, isAlter: true));
+        Assert.Equal(4, SamiCollapseEngine.GetNonlinearHitThreshold(1));
+        Assert.Equal(10, SamiCollapseEngine.GetNonlinearHitThreshold(4));
+        Assert.Equal(4, SamiCollapseEngine.GetEntropyAlterHitThreshold(1));
+        Assert.Equal(10, SamiCollapseEngine.GetEntropyAlterHitThreshold(4));
+
+        var dfAlterState = new ContractRunState { SelectedTagIds = ["deflection_field_1"] };
+        dfAlterState.Sami.SignedAlterFamilyIds.Add("deflection_field");
+        Assert.Equal(8, dfAlterState.GetEffectiveDeflectionFieldStacks(1));  // 5 + 3
+        Assert.Equal(20, dfAlterState.GetEffectiveDeflectionFieldStacks(4)); // (5+6) + (3+6)
+
+        // 8. 地圖路徑直接烙印密文板與節點消費驗證
+        var mapSami = new SamiRunState();
+        SamiCollapseEngine.InitializeForNewRun(mapSami);
+        mapSami.DominionMapCoords.Add("2,5");
+        var mapRes = SamiCollapseEngine.DeclareFoldartalOnMap(
+            mapSami, map: null, layoutId: "totem_a_l1", effectId: "totem_b_e1",
+            pickedCoord: new MegaCrit.Sts2.Core.Map.MapCoord { col = 2, row = 5 }, currentRow: 1, seed: 123);
+        Assert.True(mapRes.Success);
+        Assert.True(mapRes.TriggeredSynergy);
+        Assert.Equal(1, mapRes.ClearedDominionNodes);
+        Assert.DoesNotContain("2,5", mapSami.DominionMapCoords);
+        List<string> consumed = SamiCollapseEngine.ConsumeDeclaredNodeEffects(mapSami, new MegaCrit.Sts2.Core.Map.MapCoord { col = 2, row = 5 });
+        Assert.Single(consumed);
+        Assert.Equal("totem_b_e1_syn", consumed[0]);
+        Assert.Empty(SamiCollapseEngine.ConsumeDeclaredNodeEffects(mapSami, new MegaCrit.Sts2.Core.Map.MapCoord { col = 2, row = 5 }));
+    }
+
+    [Fact]
+    public void AllContractCollectibleAndSamiAssets_ExistPhysicallyOnDisk()
+    {
+        // 從測試組件位置向上定位專案根目錄的 assets/
+        string dir = AppContext.BaseDirectory;
+        string? assetsDir = null;
+        for (int i = 0; i < 8 && !string.IsNullOrEmpty(dir); i++)
+        {
+            string candidate = Path.Combine(dir, "assets");
+            if (Directory.Exists(candidate) && File.Exists(Path.Combine(candidate, "cc_emblem.png")))
+            {
+                assetsDir = candidate;
+                break;
+            }
+            dir = Directory.GetParent(dir)?.FullName ?? "";
+        }
+        Assert.NotNull(assetsDir);
+
+        string Resolve(string rel) =>
+            Path.Combine(assetsDir!, rel.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar));
+
+        // 1. 全部 72 個詞條家族皆必須有 PreviewIconFile 且實體存在
+        foreach (ContractFamily fam in ContractCatalog.Families)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(fam.PreviewIconFile), $"Family '{fam.FamilyId}' missing PreviewIconFile");
+            Assert.True(File.Exists(Resolve(fam.PreviewIconFile!)), $"Missing contract icon for '{fam.FamilyId}': {fam.PreviewIconFile}");
+        }
+
+        // 2. 全部 52 件收藏品 PNG 實體存在
+        foreach (CollectibleDefinition col in CollectibleCatalog.All)
+        {
+            string rel = Path.Combine("collectibles", $"{col.Id}.png");
+            Assert.True(File.Exists(Resolve(rel)), $"Missing collectible PNG: {rel}");
+        }
+
+        // 3. 薩米 DLC 全部範式、密文板（原圖＋背景）、視界紋章、上下板徽章、協語貼圖實體存在
+        foreach (SamiParadigmDefinition p in SamiDlcCatalog.Paradigms)
+        {
+            Assert.True(File.Exists(Resolve(p.ChaosIconFile)), $"Missing paradigm chaos icon: {p.ChaosIconFile}");
+        }
+
+        foreach (SamiFoldartalDefinition f in SamiDlcCatalog.Foldartals)
+        {
+            Assert.True(File.Exists(Resolve(f.IconFile)), $"Missing foldartal icon: {f.IconFile}");
+            Assert.True(File.Exists(Resolve(f.BgFile)), $"Missing foldartal bg: {f.BgFile}");
+        }
+
+        for (int lv = 0; lv <= SamiDlcCatalog.MaxCollapseLevel; lv++)
+        {
+            Assert.True(File.Exists(Resolve(SamiDlcCatalog.GetSightIconFile(lv))));
+            Assert.True(File.Exists(Resolve(SamiDlcCatalog.GetSightEmblemFile(lv))));
+        }
+
+        Assert.True(File.Exists(Resolve(SamiDlcCatalog.GetSlotHeaderIconFile(FoldartalSlot.Layout))));
+        Assert.True(File.Exists(Resolve(SamiDlcCatalog.GetSlotHeaderIconFile(FoldartalSlot.Effect))));
+        Assert.True(File.Exists(Resolve(SamiDlcCatalog.GetBossCrestFile())));
+        Assert.True(File.Exists(Resolve("sami/ui_totem_select.png")));
+        foreach (FoldartalColor color in Enum.GetValues<FoldartalColor>())
+        {
+            Assert.True(File.Exists(Resolve(SamiDlcCatalog.GetSynergyEnchantIconFile(color))));
+        }
+
+        // 4. Nano Banana 專屬卡牌 VFX、地圖國度漩渦、薩米介面背景與衍生卡面插圖存在
+        string[] nanoBananaAssets =
+        [
+            "sami/vfx_card_dominion.png",
+            "sami/vfx_card_dequant.png",
+            "sami/vfx_card_lockdown.png",
+            "sami/vfx_dominion_vortex.png",
+            "sami/ui_altar_bg.png",
+            "sami/ui_header_aurora_bg.png",
+            "sami/portrait_sami_nursery.png",
+            "sami/portrait_sami_stabilizer.png",
+            "sami/portrait_sami_frost_vine.png",
+            "sami/bosses/sami_will_idle.png",
+            "sami/bosses/sami_will_attack.png",
+            "sami/bosses/sami_will_skill.png",
+            "sami/bosses/sami_will_skill_loop.png",
+            "sami/bosses/sami_will_cast.png",
+            "sami/bosses/sami_will_die.png",
+            "sami/bosses/sami_will_icon.png",
+            "sami/bosses/sami_ice_crystal.png",
+            "sami/bosses/bg_sami_glacier.png",
+            "sami/bosses/bg_sami_glacier_alter.png"
+        ];
+        foreach (string rel in nanoBananaAssets)
+        {
+            Assert.True(File.Exists(Resolve(rel)), $"Missing Nano Banana/Boss VFX asset: {rel}");
+        }
+
+        // 5. 薩米的意志 Boss 與召喚物基礎數值驗證（血量 560 / 冰晶 48 / 反噬 34 / 寒冷 5 層）
+        var willBoss = new SamiWillBossMonster();
+        Assert.Equal(560, willBoss.MinInitialHp);
+        Assert.Equal(560, willBoss.MaxInitialHp);
+        var crystal = new SamiIceCrystalMinion();
+        Assert.Equal(48, crystal.MinInitialHp);
+        Assert.Equal(48, crystal.MaxInitialHp);
+        Assert.Equal(34, SamiWillBossCorePower.CrystalBacklashDamage);
+        Assert.Equal(5, ChillPower.FreezeThreshold);
     }
 }

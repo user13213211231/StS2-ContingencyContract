@@ -53,6 +53,7 @@ public static class DifficultyHudPanel
         public Label NextGradeLabel { get; set; } = null!;
         public ProgressBar NextGradeProgressBar { get; set; } = null!;
         public Button QuickClaimCollectibleButton { get; set; } = null!;
+        public Button SamiFoldartalButton { get; set; } = null!;
 
         // 段 2 完整展開區（僅段 2 顯示）
         public VBoxContainer DetailSection { get; set; } = null!;
@@ -150,6 +151,7 @@ public static class DifficultyHudPanel
         {
             UpdateContent(_active, force: true);
         }
+        SamiHudWidget.RefreshActive();
     }
 
     private static void Attach(NRun parent, PanelContainer panel)
@@ -470,6 +472,22 @@ public static class DifficultyHudPanel
         summarySection.AddChild(quickClaimBtn);
         state.QuickClaimCollectibleButton = quickClaimBtn;
 
+        var samiFoldartalBtn = new Button
+        {
+            Text = "❄️ 坍縮 Lv.0 · 密文板宣告",
+            CustomMinimumSize = new Vector2(0f, 30f),
+            Visible = false,
+            TooltipText = "開啟《探索者的銀凇止境》坍縮範式與密文板宣告面板"
+        };
+        TacticalTheme.ApplyButtonStyle(samiFoldartalBtn, TacticalButtonKind.SupportBlue, 12);
+        samiFoldartalBtn.Pressed += () =>
+        {
+            state.Tooltip.Hide();
+            SamiFoldartalOverlay.Open(parent);
+        };
+        summarySection.AddChild(samiFoldartalBtn);
+        state.SamiFoldartalButton = samiFoldartalBtn;
+
         // ============================================================
         // 段 2：完整戰術詳細區（僅段 2 顯示）
         // ============================================================
@@ -780,11 +798,14 @@ public static class DifficultyHudPanel
         int pendingColPicks = contracts.GetPendingCollectiblePicks(localNetId);
         string colKey = $"{string.Join(",", localColIds)}#{pendingColPicks}";
 
+        string samiKey = contracts.Sami.Enabled
+            ? $"{contracts.Sami.CollapseValue}|{contracts.Sami.DamageHitCounter}|{contracts.Sami.ActiveParadigms.Count}|{contracts.Sami.OwnedFoldartals.Count}|{contracts.Sami.DominionMapCoords.Count}"
+            : "off";
         bool isAbyss = config.AbyssModeEnabled || contracts.AbyssModeActive;
         string signature =
             $"{state.ExpandStage}|{state.DockRight}|{actIndex}|{totalFloor}|{isAbyss}|{config.HpBonusBp}|{config.AttackBonusBp}|{config.BlockBonusBp}|" +
             $"{config.AttackMaxMultiplierBp}|{config.AttackMaxSingleHitDamage}|{config.ContractIntervalFloors}|" +
-            $"{tagKey}|{supKey}|{colKey}|{contracts.LastProcessedMilestone}|{waiting}|{hpRecent}|{atkRecent}|{blkRecent}";
+            $"{tagKey}|{supKey}|{colKey}|{samiKey}|{contracts.LastProcessedMilestone}|{waiting}|{hpRecent}|{atkRecent}|{blkRecent}";
 
         if (!force && string.Equals(state.LastRenderedSignature, signature, StringComparison.Ordinal))
         {
@@ -889,6 +910,14 @@ public static class DifficultyHudPanel
             state.QuickClaimCollectibleButton.Text = pendingColPicks > 1
                 ? $"★ 領取集成戰略藏品（尚餘 {pendingColPicks} 次）"
                 : "★ 領取集成戰略藏品（三選一）";
+        }
+
+        // 銀凇止境 DLC 已有獨立左上角專屬面板（SamiHudWidget），此處保留低調快捷開啟鈕以防玩家收起或找不到時可快速呼出
+        state.SamiFoldartalButton.Visible = contracts.Sami.Enabled;
+        if (contracts.Sami.Enabled)
+        {
+            state.SamiFoldartalButton.Text =
+                $"❄️ 銀凇密文宣告台 (Lv.{contracts.Sami.CollapseLevel} · {contracts.Sami.OwnedFoldartals.Count}板)";
         }
 
         // === 段 2 詳細區內容 ===

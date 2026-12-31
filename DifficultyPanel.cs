@@ -38,8 +38,11 @@ public static class DifficultyPanel
         public HashSet<string> SelectedSupportIds { get; } = new(StringComparer.Ordinal);
         public Button AbyssModeButton { get; set; } = null!;
         public Label AbyssModeHintLabel { get; set; } = null!;
+        public Button SamiDlcButton { get; set; } = null!;
+        public Label SamiDlcHintLabel { get; set; } = null!;
         public List<Button> PresetButtons { get; } = [];
         public bool AbyssModeEnabled { get; set; }
+        public bool SamiDlcEnabled { get; set; }
 
         public Button ApplyButton { get; set; } = null!;
         public Button ResetButton { get; set; } = null!;
@@ -268,6 +271,49 @@ public static class DifficultyPanel
         abyssHint.AddThemeColorOverride("font_color", TacticalTheme.TextMuted);
         abyssVBox.AddChild(abyssHint);
         state.AbyssModeHintLabel = abyssHint;
+
+        // 可選 DLC 擴充包：探索者的銀凇止境（IS#4 薩米肉鴿）
+        var dlcBlock = new PanelContainer
+        {
+            CustomMinimumSize = new Vector2(InnerWidth, 0f)
+        };
+        dlcBlock.AddThemeStyleboxOverride("panel", TacticalTheme.CreateDataBlockStyle(new Color(0.55f, 0.38f, 0.96f, 0.92f)));
+        body.AddChild(dlcBlock);
+
+        var dlcVBox = new VBoxContainer
+        {
+            CustomMinimumSize = new Vector2(InnerWidth - 24f, 0f)
+        };
+        dlcVBox.AddThemeConstantOverride("separation", 4);
+        dlcBlock.AddChild(dlcVBox);
+
+        var samiDlcBtn = new Button
+        {
+            Text = "❄️ DLC：探索者的銀凇止境（IS#4）：關閉",
+            CustomMinimumSize = new Vector2(InnerWidth - 24f, 30f),
+            TooltipText = "啟用《探索者的銀凇止境》可選 DLC 擴充包：\n• 原版坍縮值系統（每 5 層／新幕／戰鬥損血累積抽取 8 組雙階坍縮範式）\n• 地圖節點紫黑【國度】扭曲包覆特效\n• 局內【密文板宣告】系統（14 塊官方原圖密文板，同色觸發柯瓦狄協語降坍縮！）\n• 新增 4 項薩米結局 Boss 終極協議（含低機率【異格蛻變】！）與 8 件薩米專屬遺物藏品"
+        };
+        TacticalTheme.ApplyButtonStyle(samiDlcBtn, TacticalButtonKind.Ghost, 12);
+        samiDlcBtn.Pressed += () =>
+        {
+            if (!state.IsHost) return;
+            state.SamiDlcEnabled = !state.SamiDlcEnabled;
+            UpdateSamiDlcButtonVisuals(state);
+            Apply(state);
+        };
+        dlcVBox.AddChild(samiDlcBtn);
+        state.SamiDlcButton = samiDlcBtn;
+
+        var samiHint = new Label
+        {
+            Text = "坍縮範式循環｜地圖國度｜密文板協語｜4 薩米終極協議＋異格蛻變｜8 藏品",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(InnerWidth - 24f, 0f)
+        };
+        samiHint.AddThemeFontSizeOverride("font_size", 11);
+        samiHint.AddThemeColorOverride("font_color", TacticalTheme.TextMuted);
+        dlcVBox.AddChild(samiHint);
+        state.SamiDlcHintLabel = samiHint;
 
         // 一鍵預設難度檔（標準 / 高危 / 極限，點選後仍可手動微調）
         var presetRow = new HBoxContainer();
@@ -693,6 +739,9 @@ public static class DifficultyPanel
         state.AbyssModeEnabled = config.AbyssModeEnabled;
         UpdateAbyssButtonVisuals(state);
         state.AbyssModeButton.Disabled = !isHost;
+        state.SamiDlcEnabled = config.SamiDlcEnabled;
+        UpdateSamiDlcButtonVisuals(state);
+        state.SamiDlcButton.Disabled = !isHost;
         foreach (Button presetBtn in state.PresetButtons)
         {
             presetBtn.Disabled = !isHost;
@@ -876,6 +925,7 @@ public static class DifficultyPanel
         config.AttackMaxSingleHitDamage = hitCap;
         config.ContractIntervalFloors = intervalFloors;
         config.AbyssModeEnabled = state.AbyssModeEnabled;
+        config.EnabledDlcIds = state.SamiDlcEnabled ? [SamiDlcCatalog.SamiDlcId] : [];
         config.EnabledSupportIds = state.AbyssModeEnabled
             ? []
             : SupportContractCatalog.All
@@ -899,6 +949,21 @@ public static class DifficultyPanel
         state.AbyssModeHintLabel.AddThemeColorOverride(
             "font_color",
             on ? TacticalTheme.GoldBright : TacticalTheme.TextMuted);
+    }
+
+    private static void UpdateSamiDlcButtonVisuals(PanelState state)
+    {
+        bool on = state.SamiDlcEnabled;
+        state.SamiDlcButton.Text = on
+            ? "❄️ DLC：探索者的銀凇止境（IS#4）：已啟用 ✓"
+            : "❄️ DLC：探索者的銀凇止境（IS#4）：關閉";
+        TacticalTheme.ApplyButtonStyle(
+            state.SamiDlcButton,
+            on ? TacticalButtonKind.SupportBlue : TacticalButtonKind.Ghost,
+            12);
+        state.SamiDlcHintLabel.AddThemeColorOverride(
+            "font_color",
+            on ? new Color(0.75f, 0.85f, 1.0f) : TacticalTheme.TextMuted);
     }
 
     private static void UpdateSupportButtonVisuals(PanelState state)
@@ -945,13 +1010,18 @@ public static class DifficultyPanel
 
         if (config.AbyssModeEnabled)
         {
-            sb.Append("\n🔥 絕境協議 A10+：無詞條正收益・禁支援・關底 3 連 Boss・總分 ×1.25");
+            sb.Append("\n🔥 絕境協議 A10+：無詞條正收益・禁支援・關底 3 連 Boss・總分 ×1.30");
         }
         else if (config.HasAnySupportContract)
         {
             string supNames = string.Join("・", config.EnabledSupportIds
                 .Select(id => SupportContractCatalog.TryGet(id, out SupportContractDefinition def) ? def.ShortLabel : id));
             sb.Append($"\n支援模式（0分）：{supNames}");
+        }
+
+        if (config.SamiDlcEnabled)
+        {
+            sb.Append("\n❄️ DLC 已載入：探索者的銀凇止境（坍縮範式・地圖國度・密文板・異格蛻變）");
         }
 
         state.PreviewLabel.Text = sb.ToString();
