@@ -48,6 +48,13 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
     private readonly HashSet<ulong> _highCostTriggeredThisTurn = new();
     private readonly HashSet<ulong> _zeroEnergyBonusDrawNextTurn = new();
     private readonly HashSet<uint> _contractBuffedEnemyIds = new();
+    private readonly Dictionary<ulong, int> _powersPlayedThisCombat = new();
+    private readonly Dictionary<ulong, int> _avengerHitsThisTurn = new();
+    private readonly HashSet<ulong> _squadBreachedPlayersThisTurn = new();
+    private bool _squadBreachedDazedThisTurn;
+    private bool _squadAnyBreachLastRound;
+    private bool _sharingPhalanxBlock;
+    private int _exhaustTriggerCounter;
     private bool _playerTurnActive;
 
     private static readonly MethodInfo? GenericApplyManyMethod =
@@ -78,8 +85,16 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         _instance._contractBuffedEnemyIds.Clear();
         MechaLockdownCardTracker.Clear();
         MultiHitOverloadTracker.Clear();
+        CommsJamRelayPatch.Reset();
         _instance._skillBoostReadyPlayers.Clear();
         _instance._attacksPlayedThisCombat.Clear();
+        _instance._powersPlayedThisCombat.Clear();
+        _instance._avengerHitsThisTurn.Clear();
+        _instance._squadBreachedPlayersThisTurn.Clear();
+        _instance._squadBreachedDazedThisTurn = false;
+        _instance._squadAnyBreachLastRound = false;
+        _instance._sharingPhalanxBlock = false;
+        _instance._exhaustTriggerCounter = 0;
         _instance._cardTypesPlayedThisTurn.Clear();
         _instance._firstBlockUsedThisTurn.Clear();
         _instance._guardRingUsedThisTurn.Clear();
@@ -101,7 +116,13 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         _enemyBreakEnergyUsedThisTurn.Clear();
         _strategicDispatchRewardedThisTurn.Clear();
         _highCostTriggeredThisTurn.Clear();
+        _avengerHitsThisTurn.Clear();
     }
+
+    private static bool IsEliteOrBossCombat(IRunState? runState) =>
+        runState is RunState rs &&
+        rs.CurrentRoom is CombatRoom cr &&
+        cr.RoomType is RoomType.Elite or RoomType.Boss;
 
     private static Player? ResolveOwningPlayer(Creature? creature)
     {
@@ -271,6 +292,11 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 {
                     mult *= (1m + col.AllDamageBonusFraction);
                 }
+
+                if (col.EliteBossDamageBonusFraction > 0m && IsEliteOrBossCombat(player.RunState ?? _instance?.CurrentRunState))
+                {
+                    mult *= (1m + col.EliteBossDamageBonusFraction);
+                }
             }
         }
 
@@ -311,10 +337,7 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         DifficultyRunConfig config,
         ContractRunState? contracts)
     {
-        if (config.AttackMaxSingleHitDamage <= 0) return false;
-        return runState.CurrentActIndex >= 1 ||
-               (contracts?.ExtraEnemyAttackBonusFraction ?? 0m) > 0m ||
-               (contracts?.HasFocusHunt ?? false);
+        return config.AttackMaxSingleHitDamage > 0;
     }
 
     // === 敵方攻擊與單下上限 ＋ 玩家攻擊縮放（高價值目標 / 乏力 / 協同戰術：軍械） ===
@@ -364,6 +387,16 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 if (col.AllDamageBonusFraction > 0m)
                 {
                     nonAttackMult *= (1m + col.AllDamageBonusFraction);
+                }
+
+                if (col.NonAttackDamageBonusFraction > 0m)
+                {
+                    nonAttackMult *= (1m + col.NonAttackDamageBonusFraction);
+                }
+
+                if (col.EliteBossDamageBonusFraction > 0m && IsEliteOrBossCombat(runState))
+                {
+                    nonAttackMult *= (1m + col.EliteBossDamageBonusFraction);
                 }
             }
 
@@ -447,8 +480,13 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
 
         if (IsEnemyBlockGain(target, cardSource))
         {
-            if (runState.CurrentActIndex <= 0) return 1m;
-            return config.GetBlockMultiplier(runState.CurrentActIndex);
+            decimal contractBlockBonus = contracts?.ExtraEnemyBlockBonusFraction ?? 0m;
+            if (runState.CurrentActIndex <= 0 && contractBlockBonus <= 0m) return 1m;
+            return DifficultyMath.CalculateActMultiplier(
+                runState.CurrentActIndex,
+                config.BlockBonusBp,
+                maxMultiplierBp: 0,
+                extraContractBonus: contractBlockBonus);
         }
 
         if (target?.Side == CombatSide.Player)
@@ -501,14 +539,59 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         return additive;
     }
 
-    public override Task AfterBlockGained(Creature creature, decimal amount, ValueProp props, CardModel? cardSource)
+    public override async Task AfterBlockGained(Creature creature, decimal amount, ValueProp props, CardModel? cardSource)
     {
-        if (creature != null && creature.IsPlayer && !creature.IsPet && creature.Player != null && cardSource != null && amount > 0m)
+        if (creature == null || !creature.IsPlayer || creature.IsPet || creature.Player == null || amount <= 0m)
+        {
+            return;
+        }
+
+        if (cardSource != null)
         {
             _firstBlockUsedThisTurn.Add(creature.Player.NetId);
         }
 
-        return Task.CompletedTask;
+        // 協同：盾陣聯防 — 獲得卡牌／能力護甲時，血量比例最低的 1 名其他存活隊友同步分得 30%/25% 護甲
+        if (_sharingPhalanxBlock || (cardSource == null && props.HasFlag(ValueProp.Unpowered)))
+        {
+            return;
+        }
+
+        ICombatState? combatState = creature.CombatState ?? CurrentCombatState;
+        IRunState? runState = combatState?.RunState ?? CurrentRunState;
+        if (combatState == null || runState == null || combatState.PlayerCreatures.Count < 2)
+        {
+            return;
+        }
+
+        if (!Entry.TryGetContractState(runState, out ContractRunState? contracts) ||
+            contracts == null ||
+            contracts.PhalanxShareFraction <= 0m)
+        {
+            return;
+        }
+
+        Creature? lowestAlly = combatState.PlayerCreatures
+            .Where(c => c != creature && c.IsAlive && !c.IsPet && c.Player != null)
+            .OrderBy(c => (decimal)c.CurrentHp / Math.Max(1, c.MaxHp))
+            .ThenBy(c => c.Player!.NetId)
+            .FirstOrDefault();
+
+        if (lowestAlly == null)
+        {
+            return;
+        }
+
+        decimal shared = Math.Max(1m, DifficultyMath.RoundAwayFromZero(amount * contracts.PhalanxShareFraction));
+        _sharingPhalanxBlock = true;
+        try
+        {
+            await CreatureCmd.GainBlock(lowestAlly, shared, ValueProp.Unpowered, null, fast: true);
+        }
+        finally
+        {
+            _sharingPhalanxBlock = false;
+        }
     }
 
     // === 目標：戰略調度（限制每回合可打出的能力牌 / 技能牌次數） ===
@@ -666,20 +749,69 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         }
 
         // 皇帝的收藏：每打出 1 張能力牌對全體敵人造成非攻擊直傷並獲得護甲
-        if (card.Type == CardType.Power && (col.PowerPlayAoeDamage > 0 || col.PowerPlayBlock > 0))
+        if (card.Type == CardType.Power)
         {
-            if (col.PowerPlayAoeDamage > 0 && CurrentCombatState != null)
+            int powerCount = _powersPlayedThisCombat.GetValueOrDefault(owner.NetId) + 1;
+            _powersPlayedThisCombat[owner.NetId] = powerCount;
+
+            if (col.PowerPlayAoeDamage > 0 || col.PowerPlayBlock > 0)
+            {
+                if (col.PowerPlayAoeDamage > 0 && CurrentCombatState != null)
+                {
+                    var aliveEnemies = CurrentCombatState.HittableEnemies.Where(e => e.IsAlive).ToList();
+                    if (aliveEnemies.Count > 0)
+                    {
+                        await CreatureCmd.Damage(choiceContext, aliveEnemies, col.PowerPlayAoeDamage, ValueProp.Unpowered, owner.Creature);
+                    }
+                }
+
+                if (col.PowerPlayBlock > 0 && owner.Creature.IsAlive)
+                {
+                    await CreatureCmd.GainBlock(owner.Creature, col.PowerPlayBlock, ValueProp.Unpowered, null, fast: true);
+                }
+            }
+
+            // 「聖城之擁」：每場戰鬥前 2 張能力牌賦予 1 層人工製品與 +8 護甲
+            if (powerCount <= 2 && (col.FirstTwoPowersArtifact > 0 || col.FirstTwoPowersBlock > 0) && owner.Creature.IsAlive)
+            {
+                if (col.FirstTwoPowersArtifact > 0)
+                {
+                    await PowerCmd.Apply<ArtifactPower>(choiceContext, owner.Creature, col.FirstTwoPowersArtifact, null, null);
+                }
+
+                if (col.FirstTwoPowersBlock > 0)
+                {
+                    await CreatureCmd.GainBlock(owner.Creature, col.FirstTwoPowersBlock, ValueProp.Unpowered, null, fast: true);
+                }
+            }
+        }
+
+        if (card.Type == CardType.Skill)
+        {
+            int skillCount = _skillCardsPlayedThisTurn.GetValueOrDefault(owner.NetId);
+
+            // 「法術殺手」：每回合打出第 2 張技能牌對全體敵人造成 6 點非攻擊傷害
+            if (col.SecondSkillAoeDamage > 0 && skillCount == 2 && CurrentCombatState != null)
             {
                 var aliveEnemies = CurrentCombatState.HittableEnemies.Where(e => e.IsAlive).ToList();
                 if (aliveEnemies.Count > 0)
                 {
-                    await CreatureCmd.Damage(choiceContext, aliveEnemies, col.PowerPlayAoeDamage, ValueProp.Unpowered, owner.Creature);
+                    await CreatureCmd.Damage(choiceContext, aliveEnemies, col.SecondSkillAoeDamage, ValueProp.Unpowered, owner.Creature);
                 }
             }
 
-            if (col.PowerPlayBlock > 0 && owner.Creature.IsAlive)
+            // 斷杖·織法者：每回合每打出 3 張技能牌，獲得 8 護甲並抽 1 張牌
+            if ((col.Every3SkillsBlock > 0 || col.Every3SkillsDraw > 0) && skillCount > 0 && skillCount % 3 == 0 && owner.Creature.IsAlive)
             {
-                await CreatureCmd.GainBlock(owner.Creature, col.PowerPlayBlock, ValueProp.Unpowered, null, fast: true);
+                if (col.Every3SkillsBlock > 0)
+                {
+                    await CreatureCmd.GainBlock(owner.Creature, col.Every3SkillsBlock, ValueProp.Unpowered, null, fast: true);
+                }
+
+                if (col.Every3SkillsDraw > 0)
+                {
+                    await CardPileCmd.Draw(choiceContext, col.Every3SkillsDraw, owner);
+                }
             }
         }
 
@@ -1065,6 +1197,18 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                     await ApplyPowerByTypeAsync(choiceContext, grant.PowerType, players, grant.Amount);
                 }
 
+                // 神經損傷（一般源石環境 或 深溟終極協議強化版）：於開局統一賦予 3 層計數（絕不重複疊加成 6 層，且絕境模式照常生效）
+                if (contracts.NervousImpairmentBurstDamage > 0)
+                {
+                    foreach (Creature p in players)
+                    {
+                        if (p.GetPower<NervousImpairmentPower>() == null)
+                        {
+                            await PowerCmd.Apply<NervousImpairmentPower>(choiceContext, p, 3, null, null);
+                        }
+                    }
+                }
+
                 // 尖滅測試：動力裝甲過載 — 開場賦予【高壓鎖定】（絕境模式下仍正常生效，因屬負面壓制）
                 if (contracts.MechaLockdownPercent > 0)
                 {
@@ -1082,14 +1226,27 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                     }
                 }
 
-                // 收藏品開戰效果：國王的鎧甲（≤50% 血量開戰 +20 甲）、諸王的冠冕 / 刀舞 / 投幣玩具 / 漆黑舞鞋 / 生命之水 / 文明的存續
+                // 協同：資源統籌 — 多人戰開局賦予【資源統籌】（每回合限打 6/5 張，打滿幫隊友回能抽牌）
+                if (contracts.SharedLogisticsCardCap > 0 && players.Count >= 2)
+                {
+                    foreach (Creature p in players)
+                    {
+                        SharedLogisticsPower? slog = await PowerCmd.Apply<SharedLogisticsPower>(choiceContext, p, contracts.SharedLogisticsCardCap, null, null);
+                        if (slog != null)
+                        {
+                            slog.TurnCardCap = contracts.SharedLogisticsCardCap;
+                        }
+                    }
+                }
+
+                // 收藏品開戰效果：國王的鎧甲（≤50% 血量開戰 +20 甲）、赤金的遠征（金幣開戰盾）、諸王的冠冕 / 刀舞 / 投幣玩具 / 漆黑舞鞋 / 生命之水 / 文明的存續
                 int maxStartVuln = 0;
                 int maxStartWeak = 0;
                 foreach (Creature p in players)
                 {
                     if (p.Player == null) continue;
                     CollectibleAggregate col = contracts.GetPlayerCollectibles(p.Player.NetId);
-                    int kingStartBlock = col.GetEffectiveCombatStartBlock(p.CurrentHp, p.MaxHp);
+                    int kingStartBlock = col.GetEffectiveCombatStartBlock(p.CurrentHp, p.MaxHp, p.Player.Gold);
                     if (kingStartBlock > 0)
                     {
                         await CreatureCmd.GainBlock(p, kingStartBlock, ValueProp.Unpowered, null, fast: true);
@@ -1166,10 +1323,17 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
         _erosionSnapshots.Clear();
         _checkingTerrainPlayers.Clear();
         _attacksPlayedThisCombat.Clear();
+        _powersPlayedThisCombat.Clear();
+        _squadBreachedPlayersThisTurn.Clear();
+        _squadBreachedDazedThisTurn = false;
+        _squadAnyBreachLastRound = false;
+        _sharingPhalanxBlock = false;
+        _exhaustTriggerCounter = 0;
         _zeroEnergyBonusDrawNextTurn.Clear();
         _contractBuffedEnemyIds.Clear();
         MechaLockdownCardTracker.Clear();
         MultiHitOverloadTracker.Clear();
+        CommsJamRelayPatch.Reset();
         _playerTurnActive = false;
         ResetTurnCardCounters();
 
@@ -1217,7 +1381,10 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 foreach (Player player in runState.Players)
                 {
                     CollectibleAggregate col = contracts.GetPlayerCollectibles(player.NetId);
-                    int totalHeal = sharedHeal + col.VictoryHeal;
+                    int eliteBossHeal = (room.RoomType is RoomType.Elite or RoomType.Boss && col.EliteBossVictoryHealFraction > 0m)
+                        ? Math.Max(1, (int)DifficultyMath.RoundAwayFromZero(player.Creature.MaxHp * col.EliteBossVictoryHealFraction))
+                        : 0;
+                    int totalHeal = sharedHeal + col.VictoryHeal + eliteBossHeal;
                     int totalGold = sharedGold + col.VictoryGold;
 
                     if (sharedMaxHp > 0 && player.Creature.IsAlive)
@@ -1290,10 +1457,50 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
             ? CheckAndAutoExhaustEdgeTerrainAsync(choiceContext, cardPlay.Card.Owner)
             : Task.CompletedTask;
 
-    public override Task AfterCardExhausted(PlayerChoiceContext choiceContext, CardModel card, bool causedByEthereal) =>
-        _playerTurnActive && !causedByEthereal && card?.Owner != null && card is not RuggedTerrainCard
-            ? CheckAndAutoExhaustEdgeTerrainAsync(choiceContext, card.Owner)
-            : Task.CompletedTask;
+    public override async Task AfterCardExhausted(PlayerChoiceContext choiceContext, CardModel card, bool causedByEthereal)
+    {
+        if (card == null || !card.IsMutable || card.Owner == null)
+        {
+            return;
+        }
+
+        Player owner = card.Owner;
+        CombatState? cs = CurrentCombatState;
+        IRunState? rs = owner.RunState ?? CurrentRunState;
+
+        // 「苦痛的快樂」：每當消耗 1 張牌時，立刻獲得 3 護甲並對隨機 1 名存活敵人造成 4 點非攻擊傷害
+        if (owner.Creature.IsAlive && rs != null &&
+            Entry.TryGetContractState(rs, out ContractRunState? contracts) && contracts != null)
+        {
+            CollectibleAggregate col = contracts.GetPlayerCollectibles(owner.NetId);
+            if (col.ExhaustGrantBlock > 0 || col.ExhaustRandomDamage > 0)
+            {
+                if (col.ExhaustGrantBlock > 0)
+                {
+                    await CreatureCmd.GainBlock(owner.Creature, col.ExhaustGrantBlock, ValueProp.Unpowered, null, fast: true);
+                }
+
+                if (col.ExhaustRandomDamage > 0 && cs != null)
+                {
+                    List<Creature> aliveEnemies = cs.HittableEnemies
+                        .Where(e => e.IsAlive)
+                        .OrderBy(e => e.CombatId)
+                        .ToList();
+                    if (aliveEnemies.Count > 0)
+                    {
+                        _exhaustTriggerCounter++;
+                        int idx = Math.Abs(HashCode.Combine(cs.RoundNumber, owner.NetId, _exhaustTriggerCounter)) % aliveEnemies.Count;
+                        await CreatureCmd.Damage(choiceContext, new[] { aliveEnemies[idx] }, col.ExhaustRandomDamage, ValueProp.Unpowered, owner.Creature);
+                    }
+                }
+            }
+        }
+
+        if (_playerTurnActive && !causedByEthereal && card is not RuggedTerrainCard)
+        {
+            await CheckAndAutoExhaustEdgeTerrainAsync(choiceContext, owner);
+        }
+    }
 
     private async Task CheckAndAutoExhaustEdgeTerrainAsync(PlayerChoiceContext choiceContext, Player player)
     {
@@ -1398,6 +1605,20 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 sharedEnergyGain += contracts.PlayerSecondTurnBonusEnergy;
             }
 
+            // 協同：戰線連坐 — 上回合全員零破甲完美防禦時，本回合全隊額外 +1 能量！
+            if (combatState.RoundNumber >= 2 &&
+                combatState.PlayerCreatures.Count >= 2 &&
+                contracts.SquadZeroBreachBonusEnergy > 0 &&
+                !_squadAnyBreachLastRound)
+            {
+                sharedEnergyGain += contracts.SquadZeroBreachBonusEnergy;
+            }
+            _squadAnyBreachLastRound = false;
+            _squadBreachedPlayersThisTurn.Clear();
+            _squadBreachedDazedThisTurn = false;
+
+            bool isEliteOrBoss = IsEliteOrBossCombat(runState);
+
             foreach (Creature participant in participants)
             {
                 if (!participant.IsPlayer || participant.IsPet || participant.Player == null || !participant.IsAlive)
@@ -1406,7 +1627,8 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 }
 
                 CollectibleAggregate col = contracts.GetPlayerCollectibles(participant.Player.NetId);
-                int personalEnergyGain = sharedEnergyGain + (combatState.RoundNumber == 1 ? col.FirstTurnEnergyBonus : 0);
+                int eliteBossEnergy = (combatState.RoundNumber == 1 && isEliteOrBoss) ? col.EliteBossFirstTurnEnergy : 0;
+                int personalEnergyGain = sharedEnergyGain + (combatState.RoundNumber == 1 ? col.FirstTurnEnergyBonus : 0) + eliteBossEnergy;
                 int netEnergyDelta = personalEnergyGain - energyLoss;
                 if (netEnergyDelta > 0)
                 {
@@ -1422,6 +1644,30 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 if (turnStartBlock > 0)
                 {
                     await CreatureCmd.GainBlock(participant, turnStartBlock, ValueProp.Unpowered, null, fast: true);
+                }
+            }
+
+            // 多人「協同：火力輪換」：每回合確定性輪換 1 位主攻手（+25%/+35%），其餘支援位降攻（-30%/-45%）
+            if (contracts.FireRotationSupportPenalty > 0m && combatState.PlayerCreatures.Count >= 2)
+            {
+                var alivePlayers = combatState.PlayerCreatures
+                    .Where(c => c.IsAlive && !c.IsPet && c.Player != null)
+                    .OrderBy(c => c.Player!.NetId)
+                    .ToList();
+
+                if (alivePlayers.Count >= 2)
+                {
+                    int primaryIdx = Math.Abs((combatState.RoundNumber - 1) + runState.TotalFloor + 1) % alivePlayers.Count;
+                    Creature primary = alivePlayers[primaryIdx];
+                    foreach (Creature p in alivePlayers)
+                    {
+                        FireRotationPower? fr = p.GetPower<FireRotationPower>();
+                        if (fr == null)
+                        {
+                            fr = await PowerCmd.Apply<FireRotationPower>(new BlockingPlayerChoiceContext(), p, p == primary ? 1 : 0, null, null);
+                        }
+                        fr?.SetPrimaryRole(p == primary);
+                    }
                 }
             }
 
@@ -1778,6 +2024,52 @@ public sealed class DifficultyCombatModel : HookedSingletonModel
                 if (col.GuardRingWeak > 0 && dealer.IsAlive)
                 {
                     await PowerCmd.Apply<WeakPower>(choiceContext, dealer, col.GuardRingWeak, target, null);
+                }
+            }
+        }
+
+        // 「復仇者」：每場戰鬥承受敵方破甲傷害時永久 +1 力量（每回合最多觸發 2 次）
+        if (target.Player != null && target.IsAlive)
+        {
+            CollectibleAggregate col = contracts.GetPlayerCollectibles(target.Player.NetId);
+            if (col.AvengerHitGainStrength > 0)
+            {
+                int hits = _avengerHitsThisTurn.GetValueOrDefault(target.Player.NetId);
+                if (hits < 2)
+                {
+                    _avengerHitsThisTurn[target.Player.NetId] = hits + 1;
+                    await PowerCmd.Apply<StrengthPower>(choiceContext, target, col.AvengerHitGainStrength, target, null);
+                }
+            }
+        }
+
+        // 協同：戰線連坐 — 任一隊友遭破甲時全體存活敵人 +1 力量（每隊友每回合最多 1 次）；Lv.2 首次破甲往全隊棄牌堆塞入 1 張暈眩
+        if (combatState.PlayerCreatures.Count >= 2 &&
+            (contracts.SquadBreachEnemyStrength > 0 || contracts.SquadBreachDazedCount > 0))
+        {
+            _squadAnyBreachLastRound = true;
+            if (contracts.SquadBreachEnemyStrength > 0 &&
+                target.Player != null &&
+                _squadBreachedPlayersThisTurn.Add(target.Player.NetId))
+            {
+                var breachEnemies = combatState.HittableEnemies.Where(e => e.IsAlive).ToList();
+                if (breachEnemies.Count > 0)
+                {
+                    await PowerCmd.Apply<StrengthPower>(choiceContext, breachEnemies, contracts.SquadBreachEnemyStrength, null, null);
+                }
+            }
+
+            if (contracts.SquadBreachDazedCount > 0 && !_squadBreachedDazedThisTurn)
+            {
+                _squadBreachedDazedThisTurn = true;
+                foreach (Creature ally in combatState.PlayerCreatures.Where(c => c.IsAlive && !c.IsPet))
+                {
+                    await CardPileCmd.AddToCombatAndPreview<Dazed>(
+                        ally,
+                        PileType.Discard,
+                        contracts.SquadBreachDazedCount,
+                        null,
+                        CardPilePosition.Bottom);
                 }
             }
         }

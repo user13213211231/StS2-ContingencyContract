@@ -267,6 +267,55 @@ public sealed class GaulBankChequeRelic : CollectibleRelicBase
     protected override Type VanillaIconRelicType => typeof(Bookmark);
 }
 
+// === 🌟 v0.16.0 新增 8 件經典方舟集成戰略藏品遺物（合計 44 件） ===
+public sealed class AvengerEmblemRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "avenger_emblem";
+    protected override Type VanillaIconRelicType => typeof(Akabeko);
+}
+
+public sealed class ArtsKillerRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "arts_killer";
+    protected override Type VanillaIconRelicType => typeof(ArcaneScroll);
+}
+
+public sealed class BrokenWandWeaverRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "broken_wand_weaver";
+    protected override Type VanillaIconRelicType => typeof(AlchemicalCoffer);
+}
+
+public sealed class JoyOfPainRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "joy_of_pain";
+    protected override Type VanillaIconRelicType => typeof(BeatingRemnant);
+}
+
+public sealed class PureGoldExpeditionRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "pure_gold_expedition";
+    protected override Type VanillaIconRelicType => typeof(AmethystAubergine);
+}
+
+public sealed class RadiantKazimierzRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "radiant_kazimierz";
+    protected override Type VanillaIconRelicType => typeof(Bellows);
+}
+
+public sealed class EmbraceOfLateranoRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "embrace_of_laterano";
+    protected override Type VanillaIconRelicType => typeof(Anchor);
+}
+
+public sealed class DemonSlayerBannerRelic : CollectibleRelicBase
+{
+    public override string CollectibleId => "demon_slayer_banner";
+    protected override Type VanillaIconRelicType => typeof(BlackBlood);
+}
+
 /// <summary>
 /// 24 件集成戰略收藏品原生遺物註冊表與安全頒發器。
 /// </summary>
@@ -311,7 +360,15 @@ internal static class CollectibleRelicRegistry
         new("royal_liqueur", typeof(RoyalLiqueurRelic), typeof(BoneTea)),
         new("lucky_coin", typeof(LuckyCoinRelic), typeof(BagOfMarbles)),
         new("originium_iris", typeof(OriginiumIrisRelic), typeof(BloodSoakedRose)),
-        new("gaul_bank_cheque", typeof(GaulBankChequeRelic), typeof(Bookmark))
+        new("gaul_bank_cheque", typeof(GaulBankChequeRelic), typeof(Bookmark)),
+        new("avenger_emblem", typeof(AvengerEmblemRelic), typeof(Akabeko)),
+        new("arts_killer", typeof(ArtsKillerRelic), typeof(ArcaneScroll)),
+        new("broken_wand_weaver", typeof(BrokenWandWeaverRelic), typeof(AlchemicalCoffer)),
+        new("joy_of_pain", typeof(JoyOfPainRelic), typeof(BeatingRemnant)),
+        new("pure_gold_expedition", typeof(PureGoldExpeditionRelic), typeof(AmethystAubergine)),
+        new("radiant_kazimierz", typeof(RadiantKazimierzRelic), typeof(Bellows)),
+        new("embrace_of_laterano", typeof(EmbraceOfLateranoRelic), typeof(Anchor)),
+        new("demon_slayer_banner", typeof(DemonSlayerBannerRelic), typeof(BlackBlood))
     ];
 
     private static readonly Dictionary<string, EntrySpec> ById =

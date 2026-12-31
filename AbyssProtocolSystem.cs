@@ -20,7 +20,7 @@ public static class AbyssProtocolEngine
 {
     public const int LockedAscensionLevel = 10;
     public const decimal PreBossHealFraction = 0.50m;
-    public const decimal AbyssScoreMultiplier = 1.25m;
+    public const decimal AbyssScoreMultiplier = ContractScoring.AbyssVictoryScoreMultiplier;
 
     /// <summary>
     /// 從尚未簽署的終極協議（Apex）家族中確定性隨機抽出 1 項強制套用（可突破一般模式 2 項上限）。
@@ -112,7 +112,8 @@ public static class AbyssProtocolEngine
 
     /// <summary>
     /// 收集第 3 隻絕境 Boss 的轉盤候選池：
-    /// 第 3 幕未打過的 Boss ＋ 所有模組註冊的 Boss（RoomType.Boss，自動排除已打過與測試/廢棄遭遇）。
+    /// 嚴格限定從第 3 幕（currentAct）的 Boss 池抽取（自動包含原版第 3 幕 Boss 與掛載於第 3 幕的第三方模組 Boss），
+    /// 排除已在本局打過的 Boss；若第 3 幕所有 Boss 皆已打過，才回退至第 3 幕全體 Boss，絕不混入第 1／2 幕 Boss。
     /// </summary>
     public static List<EncounterModel> CollectThirdBossCandidates(RunState runState)
     {
@@ -127,10 +128,17 @@ public static class AbyssProtocolEngine
 
         var byId = new Dictionary<string, EncounterModel>(StringComparer.Ordinal);
 
-        // 1. 第 3 幕未打過的所有 Boss（含掛入第 3 幕的模組 Boss）
+        // 僅掃描當前第 3 幕的 Boss 池（含掛入第 3 幕的模組 Boss）
         foreach (EncounterModel enc in currentAct.AllBossEncounters)
         {
             if (enc == null) continue;
+            string typeName = enc.GetType().Name;
+            if (typeName.Contains("Mock", StringComparison.OrdinalIgnoreCase) ||
+                typeName.Contains("Deprecated", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             string id = enc.Id.ToString();
             if (!foughtIds.Contains(id))
             {
@@ -138,12 +146,12 @@ public static class AbyssProtocolEngine
             }
         }
 
-        // 2. 全域 ModelDb.AllEncounters 中由其他模組註冊的 Boss（RoomType == Boss）
-        try
+        // 若第 3 幕未打過候選為空（例如該幕總計只有 2 隻 Boss 且雙重 Boss 已打完），則僅回退至第 3 幕所有 Boss
+        if (byId.Count == 0)
         {
-            foreach (EncounterModel enc in ModelDb.AllEncounters)
+            foreach (EncounterModel enc in currentAct.AllBossEncounters)
             {
-                if (enc == null || enc.RoomType != RoomType.Boss) continue;
+                if (enc == null) continue;
                 string typeName = enc.GetType().Name;
                 if (typeName.Contains("Mock", StringComparison.OrdinalIgnoreCase) ||
                     typeName.Contains("Deprecated", StringComparison.OrdinalIgnoreCase))
@@ -151,42 +159,7 @@ public static class AbyssProtocolEngine
                     continue;
                 }
 
-                if (!IsModBoss(enc)) continue;
-
-                string id = enc.Id.ToString();
-                if (!foughtIds.Contains(id))
-                {
-                    byId[id] = enc;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Entry.Logger.Warn($"[{Entry.ModId}] Could not scan ModelDb.AllEncounters for mod bosses: {ex.Message}");
-        }
-
-        // 若候選池為空，回退至全幕未打過的 Boss，最後再回退至當前幕所有 Boss
-        if (byId.Count == 0)
-        {
-            foreach (ActModel act in runState.Acts)
-            {
-                foreach (EncounterModel enc in act.AllBossEncounters)
-                {
-                    if (enc == null) continue;
-                    string id = enc.Id.ToString();
-                    if (!foughtIds.Contains(id))
-                    {
-                        byId[id] = enc;
-                    }
-                }
-            }
-        }
-
-        if (byId.Count == 0)
-        {
-            foreach (EncounterModel enc in currentAct.AllBossEncounters)
-            {
-                if (enc != null) byId[enc.Id.ToString()] = enc;
+                byId[enc.Id.ToString()] = enc;
             }
         }
 

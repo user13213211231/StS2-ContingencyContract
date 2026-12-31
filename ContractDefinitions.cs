@@ -98,6 +98,7 @@ public sealed record ContractEffectSpec
 {
     public decimal EnemyHpBonus { get; init; }
     public decimal EnemyAttackBonus { get; init; }
+    public decimal EnemyBlockBonus { get; init; }
     public int EnemyStartBlock { get; init; }
     public int EnemyEndTurnBlock { get; init; }
 
@@ -123,9 +124,10 @@ public sealed record ContractEffectSpec
     public decimal CombatMaxHpReductionFraction { get; init; }
     public decimal EnemyCombatMaxHpReductionFraction { get; init; }
 
-    /// <summary>源石環境：神經損傷 — 疊滿 3 次破甲命中時引爆的傷害與虛弱層數（爆條附加單攻限制並當回合進 CD）。</summary>
+    /// <summary>源石環境：神經損傷／深溟強化版 — 疊滿 3 次破甲命中時引爆的傷害、虛弱與脆弱層數（爆條附加單攻限制並當回合進 CD）。</summary>
     public int NervousImpairmentBurstDamage { get; init; }
     public int NervousImpairmentBurstWeak { get; init; }
+    public int NervousImpairmentBurstFrail { get; init; }
 
     /// <summary>目標：戰略調度 — 每回合最多可打出的能力牌／技能牌數量（觸發限制時回能並抽牌）。</summary>
     public int MaxPowerCardsPerTurn { get; init; }
@@ -227,6 +229,25 @@ public sealed record ContractEffectSpec
 
     public decimal TeammateDeathEnemyHealFraction { get; init; }
     public int TeammateDeathEnemyStrength { get; init; }
+
+    /// <summary>協同：火力輪換 — 每回合輪換 1 名主攻手（+PrimaryBonus），其餘支援位降攻（-SupportPenalty）。</summary>
+    public decimal FireRotationPrimaryBonus { get; init; }
+    public decimal FireRotationSupportPenalty { get; init; }
+
+    /// <summary>協同：戰線連坐 — 任一玩家破甲時全敵獲力量（Lv.2 外加塞暈眩）；整回合全員 0 破甲則下回合全隊 +能量。</summary>
+    public int SquadBreachEnemyStrength { get; init; }
+    public int SquadBreachDazedCount { get; init; }
+    public int SquadZeroBreachBonusEnergy { get; init; }
+
+    /// <summary>協同：資源統籌 — 單人每回合最多打出 N 張牌；打滿上限時其他隊友回能＋抽牌。</summary>
+    public int SharedLogisticsCardCap { get; init; }
+
+    /// <summary>協同：盾陣聯防 — 玩家獲得護甲時，血量最低的其他存活隊友同步分得該比例護甲。</summary>
+    public decimal PhalanxShareFraction { get; init; }
+
+    /// <summary>協同：通訊干擾 — 隊友結束回合時，尚未結束回合的其他隊友立刻抽牌（Lv.2 外加全隊護甲）。</summary>
+    public int CommsJamRelayDraw { get; init; }
+    public int CommsJamRelayBlock { get; init; }
 
     // === 階段 2：風險與收益並存（詞條正回饋與雙面刃效果） ===
     /// <summary>每場戰鬥勝利後全體玩家額外獲得的金幣。</summary>
@@ -347,7 +368,7 @@ public static class ContractCatalog
         [
             Tier("apex_fire_and_steel_3", "apex_fire_and_steel", "復仇：火與鋼",
                 "全體敵人最大生命 +20%，並於每場戰鬥指定 1 隻核心敵人獲得 1 層人工製品與【復仇：火與鋼】（小怪群不再全員鎖血）：半血以下立刻 +5 力量、回復 12% 最大生命並獲 35% 攻擊減傷；首次受到致命傷害時鎖血 1 點並觸發【重生無敵】（至玩家下回合開始免疫所有傷害，含回合結束傷害）。",
-                ContractCategory.Apex, 3, 940,
+                ContractCategory.Apex, 3, 1100,
                 new()
                 {
                     EnemyHpBonus = 0.20m,
@@ -356,15 +377,15 @@ public static class ContractCatalog
                 new ContractSignupReward { Gold = 150, HealPercent = 0.25m })
         ], PreviewIconFile: "power_fire_steel.png", IsApex: true),
 
-        BuildFamily("apex_zizai", "自在：破桎而出", "CC#7 松煙行動：每場指定 1 隻敵人第 2 回合蓄起 40×人數 持久護甲（不消失，未破每回合 +3 力，破甲隔 1 回合再獲）", ContractCategory.Apex,
+        BuildFamily("apex_zizai", "自在：破桎而出", "CC#7 松煙行動：每場指定 1 隻敵人第 2 回合蓄 20×人數 持久護甲（未破 +1 力，破甲隔 1 回合再獲）且有隊友時附加護甲意圖給全體友軍補甲", ContractCategory.Apex,
         [
             Tier("apex_zizai_3", "apex_zizai", "自在：破桎而出",
-                "全體敵人最大生命 +25%，並於每場戰鬥指定 1 隻核心敵人獲得【破桎而出】：第 2 回合獲得 40 × 玩家人數 點持久護甲（回合結束時護甲不再消失）；護甲未被擊破時每回合結束獲得 +3 力量；擊破後隔 1 回合再次獲得護甲。",
-                ContractCategory.Apex, 3, 940,
+                "全體敵人最大生命 +25%，並於每場戰鬥指定 1 隻核心敵人獲得【破桎而出】：第 2 回合獲得 20 × 玩家人數 點持久護甲（回合結束時護甲不再消失）；護甲未被擊破時每回合結束獲得 +1 力量；擊破後隔 1 回合再次獲得護甲。此外，只要場上有其他存活敵方友軍，頭頂會附加護甲意圖並於敵方回合為所有存活友軍施加 15 × 玩家人數 點護甲！",
+                ContractCategory.Apex, 3, 1050,
                 new()
                 {
                     EnemyHpBonus = 0.25m,
-                    ApexZizaiSingleTargetBlock = 40
+                    ApexZizaiSingleTargetBlock = 20
                 },
                 new ContractSignupReward { RandomRelics = 1, HealPercent = 0.20m })
         ], PreviewIconFile: "power_zizai_shield.png", IsApex: true),
@@ -373,7 +394,7 @@ public static class ContractCatalog
         [
             Tier("apex_manfred_3", "apex_manfred", "曼弗雷德：提卡茲新生",
                 "全體敵人最大生命 +25%、開場獲得 1 層人工製品與【軍事訓練】：每回合獲得 50% 閃避全部傷害的護盾（1~2 人為 1 層，3 人以上為 2 層；單張多段牌每段皆各自消耗 1 層）。若玩家回合結束時護盾已被打破，則下回合不恢復護盾，下下回合才重新獲得！",
-                ContractCategory.Apex, 3, 940,
+                ContractCategory.Apex, 3, 1060,
                 new()
                 {
                     EnemyHpBonus = 0.25m,
@@ -387,7 +408,7 @@ public static class ContractCatalog
         [
             Tier("apex_faust_3", "apex_faust", "浮士德：蛇眼",
                 "全體敵人最大生命 +20%、攻擊傷害 +10%，且開場獲得【蛇眼狙擊】：每第 3 回合敵方發動蓄力紫箭，該回合攻擊傷害倍率額外 ×1.5（仍受單下上限保護），破甲命中時附加 1 層易傷。",
-                ContractCategory.Apex, 3, 900,
+                ContractCategory.Apex, 3, 950,
                 new()
                 {
                     EnemyHpBonus = 0.20m,
@@ -397,15 +418,17 @@ public static class ContractCatalog
                 new ContractSignupReward { RandomRelics = 1, HealPercent = 0.20m })
         ], PreviewIconFile: "power_faust_snipe.png", IsApex: true),
 
-        BuildFamily("apex_sarkaz_knights", "薩卡茲騎士：個人訓練", "CC#5 光譜行動：腐敗與凋零騎士單段重擊全面強化", ContractCategory.Apex,
+        BuildFamily("apex_sarkaz_knights", "薩卡茲騎士：個人訓練", "CC#5 光譜行動：雙騎士護甲 +35%、單段重擊強化、破甲吸血，且每陣亡 1 名敵友其餘敵人 +3 力量", ContractCategory.Apex,
         [
             Tier("apex_sarkaz_knights_3", "apex_sarkaz_knights", "薩卡茲騎士：個人訓練",
-                "全體敵人最大生命 +25%、攻擊傷害 +12%、開場獲得【嗜血反撲 35%】與【騎士個人訓練】：敵方單段重擊（非多段攻擊）造成的傷害額外提升 30%。",
-                ContractCategory.Apex, 3, 910,
+                "全體敵人最大生命 +25%、攻擊傷害 +12%、獲得護甲提升 +35%，開場獲得【嗜血反撲 35%】與【騎士個人訓練】（單段重擊傷害額外 +30%）；且每當場上有敵方友軍陣亡時，其餘存活敵人立刻獲得 +3 力量！",
+                ContractCategory.Apex, 3, 1040,
                 new()
                 {
                     EnemyHpBonus = 0.25m,
                     EnemyAttackBonus = 0.12m,
+                    EnemyBlockBonus = 0.35m,
+                    EnemyDeathAllyStrength = 3,
                     EnemyStartPowers =
                     [
                         new(typeof(BloodthirstPower), 35),
@@ -419,7 +442,7 @@ public static class ContractCatalog
         [
             Tier("apex_shredding_blade_3", "apex_shredding_blade", "利刃：絞碎利刃",
                 "全體敵人最大生命 +20%、攻擊傷害 +20%（仍受上限保護），且戰鬥開始時獲得 +2 力量與【絞碎利刃】：當敵人生命值低於 30% 時，攻擊傷害額外再提升 +10%！",
-                ContractCategory.Apex, 3, 910,
+                ContractCategory.Apex, 3, 960,
                 new()
                 {
                     EnemyHpBonus = 0.20m,
@@ -437,7 +460,7 @@ public static class ContractCatalog
         [
             Tier("apex_iron_carapace_3", "apex_iron_carapace", "鉛封：堅甲隨身",
                 "全體敵人最大生命 +20%、開場獲得【鐵壁防禦】（第 1 回合攻擊免傷 55%）、每回合結束獲得 6 × 玩家人數 點護甲（每回合衰減 20%，最低 20%），且玩家所有攻擊傷害降低 10%。",
-                ContractCategory.Apex, 3, 880,
+                ContractCategory.Apex, 3, 920,
                 new()
                 {
                     EnemyHpBonus = 0.20m,
@@ -452,7 +475,7 @@ public static class ContractCatalog
         [
             Tier("apex_blood_knight_3", "apex_blood_knight", "血騎士：沸血",
                 "全體敵人最大生命 +25%、開場獲得【嗜血反撲 70%】（破甲傷害回血 70%），第 5 回合起每回合開始獲得 +2 力量與 7 × 玩家人數 護甲（逐回合衰減 20%）；且每死去 1 名敵方友軍，場上其餘存活敵人立刻獲得 +3 力量！",
-                ContractCategory.Apex, 3, 940,
+                ContractCategory.Apex, 3, 1080,
                 new()
                 {
                     EnemyHpBonus = 0.25m,
@@ -465,11 +488,11 @@ public static class ContractCatalog
                 new ContractSignupReward { MaxHpBonus = 12 })
         ], PreviewIconFile: "power_bloodthirst.png", IsApex: true),
 
-        BuildFamily("apex_deep_sea", "深溟：硬殼與利齒", "潮曦作戰終極指標：血量 +20%、3 層荊棘＋1 人工製品＋破甲命中再長荊棘＋玩家格擋壓制", ContractCategory.Apex,
+        BuildFamily("apex_deep_sea", "深溟：硬殼與利齒", "潮曦作戰終極指標：荊棘＋人工製品＋破甲長荊棘＋強化神經損傷爆條（14 貫穿傷／2 虛弱／2 脆弱＋單攻限制）", ContractCategory.Apex,
         [
             Tier("apex_deep_sea_3", "apex_deep_sea", "深溟：硬殼與利齒",
-                "全體敵人最大生命 +20%、開場獲得 3 層荊棘與 1 層人工製品，玩家獲得的所有格擋值降低 15%（四捨五入）；且每當敵人對玩家造成未被格擋（破甲）傷害時，該敵人額外再獲得 +1 層荊棘！",
-                ContractCategory.Apex, 3, 930,
+                "全體敵人最大生命 +20%、開場獲得 3 層荊棘與 1 層人工製品，玩家格擋降低 15%，敵方造成破甲傷害時再獲得 +1 層荊棘；同時全體玩家開戰獲得【深溟神經損傷 3】：每承受 3 次破甲傷害即引爆，造成 14 點貫穿傷害、附加 2 層虛弱、2 層脆弱與【神經震盪】（本／下回合限打 1 張攻擊牌，當回合進冷卻防連爆）！",
+                ContractCategory.Apex, 3, 1120,
                 new()
                 {
                     EnemyHpBonus = 0.20m,
@@ -479,30 +502,33 @@ public static class ContractCatalog
                         new(typeof(ArtifactPower), 1)
                     ],
                     PlayerBlockMultiplier = 0.85m,
-                    EnemyUnblockedHitGainThorns = 1
+                    EnemyUnblockedHitGainThorns = 1,
+                    NervousImpairmentBurstDamage = 14,
+                    NervousImpairmentBurstWeak = 2,
+                    NervousImpairmentBurstFrail = 2
                 },
                 new ContractSignupReward { Gold = 180, RandomUpgrades = 1 })
-        ], IsApex: true),
+        ], PreviewIconFile: "power_nervous.png", IsApex: true),
 
-        BuildFamily("apex_mecha_overload", "尖滅測試：動力裝甲過載", "尖滅測試作戰終極指標：高血量裝甲核心、首回合免傷＋每回合 40% 全牌組【高壓鎖定】（限打 2 張、打出疊敵方過載）", ContractCategory.Apex,
+        BuildFamily("apex_mecha_overload", "尖滅測試：動力裝甲過載", "尖滅測試作戰終極指標：高血量裝甲核心、首回合免傷＋每回合 20% 全牌組【高壓鎖定】（限打 2 張、打出疊敵方過載）", ContractCategory.Apex,
         [
             Tier("apex_mecha_overload_3", "apex_mecha_overload", "尖滅測試：動力裝甲過載",
-                "全體敵人最大生命額外 +45%、開場獲得【鐵壁防禦】（第 1 回合免傷 45%），且全體玩家開場獲得【高壓鎖定】：每回合開始將全戰鬥牌組 40% 的牌附加紅金【高壓鎖定】標記，帶標記的牌每回合最多只能打出 2 張，且每打出 1 張會使隨機 1 名存活敵人獲得【裝甲過載】（本回合攻擊傷害 +10%）！",
-                ContractCategory.Apex, 3, 940,
+                "全體敵人最大生命額外 +45%、開場獲得【鐵壁防禦】（第 1 回合免傷 45%），且全體玩家開場獲得【高壓鎖定】：每回合開始將全戰鬥牌組 20% 的牌附加紅金【高壓鎖定】標記，帶標記的牌每回合最多只能打出 2 張，且每打出 1 張會使隨機 1 名存活敵人獲得【裝甲過載】（本回合攻擊傷害 +10%）！",
+                ContractCategory.Apex, 3, 980,
                 new()
                 {
                     EnemyHpBonus = 0.45m,
                     EnemyStartPowers = [new(typeof(FirstTurnGuardPower), 45)],
-                    MechaLockdownPercent = 40
+                    MechaLockdownPercent = 20
                 },
                 new ContractSignupReward { RandomRelics = 1, Gold = 100 })
         ], PreviewIconFile: "power_mecha_overload.png", IsApex: true),
 
-        BuildFamily("apex_frostnova", "霜星：永凍寒潮", "雪怪小隊終極指標：每場指定 1 隻敵人偶數回合蓄 10×人數 冰甲，破冰甲給全隊寒冷、破甲傷給單體寒冷（5 層轉凍結）", ContractCategory.Apex,
+        BuildFamily("apex_frostnova", "霜星：永凍寒潮", "雪怪小隊終極指標：每場指定 1 隻敵人偶數回合蓄「前一回合玩家總傷 20%」冰甲（保底 10×人數），破冰甲全隊寒冷（5 層凍結）", ContractCategory.Apex,
         [
             Tier("apex_frostnova_3", "apex_frostnova", "霜星：永凍寒潮",
-                "全體敵人最大生命 +25%，並於每場戰鬥指定 1 隻核心敵人獲得【永凍寒潮】：每逢偶數回合（第 2、4、6…回合）獲得 10 × 玩家人數 點冰甲。冰甲被擊破時給予所有玩家 1 層【寒冷】，此敵人造成未被格擋傷害時亦賦予受擊玩家 1 層【寒冷】（【寒冷】永續使傷害 -10%／層；滿 5 層轉化為【凍結】：本回合傷害 -50% 且只能打出技能牌）！",
-                ContractCategory.Apex, 3, 950,
+                "全體敵人最大生命 +25%，並於每場戰鬥指定 1 隻核心敵人獲得【永凍寒潮】：每逢偶數回合（第 2、4、6…回合）獲得等同於「前一回合全體玩家對敵方造成總傷害 20%」的冰甲（保底至少 10 × 玩家人數）。冰甲被擊破時給予所有玩家 1 層【寒冷】，此敵人造成破甲傷害時亦賦予目標 1 層【寒冷】（【寒冷】永續 -10% 傷／層，滿 5 層轉【凍結】：本回合傷 -50% 且僅能打技能牌）！",
+                ContractCategory.Apex, 3, 1120,
                 new()
                 {
                     EnemyHpBonus = 0.25m,
@@ -511,15 +537,15 @@ public static class ContractCatalog
                 new ContractSignupReward { RandomRelics = 1, Gold = 100 })
         ], PreviewIconFile: "power_frostnova.png", IsApex: true),
 
-        BuildFamily("apex_patriot", "愛國者：行軍姿態", "PRTS 苦難搖籃：每場指定 1 隻敵人開戰擁 75% 全傷減免（每次受擊 -15%，每回合回升 15%），半血後轉毀滅姿態狂暴重擊", ContractCategory.Apex,
+        BuildFamily("apex_patriot", "愛國者：行軍姿態", "PRTS 苦難搖籃：開場 100% 全傷減免（受擊降 15%/12%/10%/8%，每回合回升至 50%），低於 30% 血回 20% 轉毀滅姿態（易傷 +20%｜全體 +4 力｜自傷 +30%）", ContractCategory.Apex,
         [
             Tier("apex_patriot_3", "apex_patriot", "愛國者：行軍姿態",
-                "全體敵人最大生命 +25%，並於每場戰鬥指定 1 隻核心敵人獲得【行軍姿態】：開場擁有 75% 全傷害減免，每次受擊減免降低 15%（最低 0%），每回合開始自動回升 15%（最高 75%）。當生命值低於 50% 時立刻轉入【毀滅姿態】：永久解除減傷，立刻獲得 +4 力量且攻擊傷害額外 +25%！",
-                ContractCategory.Apex, 3, 950,
+                "全體敵人最大生命 +25%，並於每場戰鬥指定 1 隻核心敵人獲得【行軍姿態】：開場擁有 100% 全傷害減免，每次受擊降低減免（1 人 -15%｜2 人 -12%｜3 人 -10%｜4 人+ -8%，最低 0%），每回合開始若低於 50% 則自動回升至 50%。生命值低於 30% 時立刻回復 20% 最大生命並進入【毀滅姿態】：解除減傷且承受傷害增加 +20%，同時全場敵人永久 +4 力量、自身攻擊傷害額外 +30%！",
+                ContractCategory.Apex, 3, 1150,
                 new()
                 {
                     EnemyHpBonus = 0.25m,
-                    PatriotMarchSingleTargetPercent = 75
+                    PatriotMarchSingleTargetPercent = 100
                 },
                 new ContractSignupReward { RandomRelics = 1, Gold = 120 })
         ], PreviewIconFile: "power_patriot.png", IsApex: true),
@@ -641,12 +667,12 @@ public static class ContractCatalog
         [
             Tier("sarkaz_sentinel_1", "sarkaz_sentinel", "目標：薩卡茲哨兵 I",
                 "多怪戰指定 1 隻敵人獲【薩卡茲哨兵】：未受擊前保持靜默；一旦受傷且未被當場擊殺，立刻拉響警報令全體敵人獲 +2 力量、6 × 玩家人數 護甲，並將非攻擊意圖的敵人強制切換為攻擊意圖（單怪戰改獲 +1 力量）！【可破解】控管 AOE 並集中單回合秒殺或留到最後擊殺即可完全不觸發警報。",
-                ContractCategory.EnemyBuff, 1, 140,
+                ContractCategory.EnemyBuff, 1, 170,
                 new() { SarkazSentinelStrength = 2, SarkazSentinelBlock = 6 },
                 benefitSummary: "單回合秒殺或最後擊殺：0 警報破解"),
             Tier("sarkaz_sentinel_2", "sarkaz_sentinel", "目標：薩卡茲哨兵 II",
                 "多怪戰指定 1 隻敵人獲【薩卡茲哨兵】：未受擊前保持靜默；一旦受傷且未被當場擊殺，立刻拉響警報令全體敵人獲 +4 力量、10 × 玩家人數 護甲，並將非攻擊意圖的敵人強制切換為攻擊意圖（單怪戰改獲 +2 力量）！【可破解】控管 AOE 並集中單回合秒殺或留到最後擊殺即可完全不觸發警報。",
-                ContractCategory.EnemyBuff, 2, 320,
+                ContractCategory.EnemyBuff, 2, 390,
                 new() { SarkazSentinelStrength = 4, SarkazSentinelBlock = 10 },
                 benefitSummary: "單回合秒殺或最後擊殺：0 警報破解")
         ], PreviewIconFile: "power_sentinel.png"),
@@ -806,19 +832,17 @@ public static class ContractCatalog
         [
             Tier("nervous_impairment_1", "nervous_impairment", "源石環境：神經損傷 I",
                 "開局獲【神經損傷 3】：每次承受敵方破甲傷害計數 -1，歸零時爆發 8 點傷害並施加【神經震盪】（下/本回合最多只能打出 1 張攻擊牌）；爆條當回合進入冷卻不再重複觸發。",
-                ContractCategory.PlayerLimit, 1, 130,
+                ContractCategory.PlayerLimit, 1, 160,
                 new()
                 {
-                    PlayerStartPowers = [new(typeof(NervousImpairmentPower), 3)],
                     NervousImpairmentBurstDamage = 8,
                     NervousImpairmentBurstWeak = 0
                 }),
             Tier("nervous_impairment_2", "nervous_impairment", "源石環境：神經損傷 II",
                 "開局獲【神經損傷 3】：每次承受敵方破甲傷害計數 -1，歸零時爆發 14 點傷害、1 層虛弱並施加【神經震盪】（下/本回合最多只能打出 1 張攻擊牌）；爆條當回合進入冷卻不再重複觸發。",
-                ContractCategory.PlayerLimit, 2, 310,
+                ContractCategory.PlayerLimit, 2, 380,
                 new()
                 {
-                    PlayerStartPowers = [new(typeof(NervousImpairmentPower), 3)],
                     NervousImpairmentBurstDamage = 14,
                     NervousImpairmentBurstWeak = 1
                 })
@@ -828,7 +852,7 @@ public static class ContractCatalog
         [
             Tier("necrosis_impairment_1", "necrosis_impairment", "源石環境：凋亡損傷 I",
                 "開局獲【凋亡損傷 3】：每次承受敵方破甲傷害計數 -1，歸零時爆發 6 點傷害、施加 2 層虛弱並使下回合開始失去 1 點能量（爆條當回合進冷卻，完全格擋不推進損傷條）。",
-                ContractCategory.PlayerLimit, 1, 140,
+                ContractCategory.PlayerLimit, 1, 170,
                 new()
                 {
                     PlayerStartPowers = [new(typeof(NecrosisImpairmentPower), 3)],
@@ -837,7 +861,7 @@ public static class ContractCatalog
                 }),
             Tier("necrosis_impairment_2", "necrosis_impairment", "源石環境：凋亡損傷 II",
                 "開局獲【凋亡損傷 3】：每次承受敵方破甲傷害計數 -1，歸零時爆發 10 點傷害、施加 2 層虛弱並使下回合開始失去 1 點能量（爆條當回合進冷卻，完全格擋不推進損傷條）。",
-                ContractCategory.PlayerLimit, 2, 320,
+                ContractCategory.PlayerLimit, 2, 390,
                 new()
                 {
                     PlayerStartPowers = [new(typeof(NecrosisImpairmentPower), 3)],
@@ -977,17 +1001,17 @@ public static class ContractCatalog
         [
             Tier("heal_reduce_1", "heal_reduce", "目標：醫療封鎖 I",
                 "營火與戰鬥中的所有治療降低 18%。【正收益】全體玩家格擋值提升 +8%。",
-                ContractCategory.PlayerLimit, 1, 100,
+                ContractCategory.PlayerLimit, 1, 90,
                 new() { HealMultiplier = 0.82m, PlayerBlockMultiplier = 1.08m },
                 benefitSummary: "全隊格擋 +8%（治療 -18%）"),
             Tier("heal_reduce_2", "heal_reduce", "目標：醫療封鎖 II",
                 "營火與戰鬥中的所有治療降低 30%。【正收益】全體玩家格擋值提升 +12%。",
-                ContractCategory.PlayerLimit, 2, 230,
+                ContractCategory.PlayerLimit, 2, 210,
                 new() { HealMultiplier = 0.70m, PlayerBlockMultiplier = 1.12m },
                 benefitSummary: "全隊格擋 +12%（治療 -30%）"),
             Tier("heal_reduce_3", "heal_reduce", "目標：醫療封鎖 III",
                 "營火與戰鬥中的所有治療降低 45%。【正收益】全體玩家格擋值提升 +18%。",
-                ContractCategory.PlayerLimit, 3, 440,
+                ContractCategory.PlayerLimit, 3, 400,
                 new() { HealMultiplier = 0.55m, PlayerBlockMultiplier = 1.18m },
                 benefitSummary: "全隊格擋 +18%（治療 -45%）")
         ]),
@@ -1011,15 +1035,15 @@ public static class ContractCatalog
         [
             Tier("shop_tax_1", "shop_tax", "目標：物資管制 I",
                 "商店中所有商品價格 +15%。",
-                ContractCategory.Economy, 1, 100,
+                ContractCategory.Economy, 1, 80,
                 new() { ShopPriceMultiplier = 1.15m }),
             Tier("shop_tax_2", "shop_tax", "目標：物資管制 II",
                 "商店中所有商品價格 +30%。",
-                ContractCategory.Economy, 2, 220,
+                ContractCategory.Economy, 2, 180,
                 new() { ShopPriceMultiplier = 1.30m }),
             Tier("shop_tax_3", "shop_tax", "目標：物資管制 III",
                 "商店中所有商品價格 +45%。",
-                ContractCategory.Economy, 3, 420,
+                ContractCategory.Economy, 3, 350,
                 new() { ShopPriceMultiplier = 1.45m })
         ]),
 
@@ -1027,15 +1051,15 @@ public static class ContractCatalog
         [
             Tier("gold_cut_1", "gold_cut", "目標：預算緊縮 I",
                 "獲得的金幣減少 15%（四捨五入）。",
-                ContractCategory.Economy, 1, 100,
+                ContractCategory.Economy, 1, 80,
                 new() { GoldMultiplier = 0.85m }),
             Tier("gold_cut_2", "gold_cut", "目標：預算緊縮 II",
                 "獲得的金幣減少 25%（四捨五入）。",
-                ContractCategory.Economy, 2, 230,
+                ContractCategory.Economy, 2, 190,
                 new() { GoldMultiplier = 0.75m }),
             Tier("gold_cut_3", "gold_cut", "目標：預算緊縮 III",
                 "獲得的金幣減少 38%（四捨五入）。",
-                ContractCategory.Economy, 3, 430,
+                ContractCategory.Economy, 3, 360,
                 new() { GoldMultiplier = 0.62m })
         ]),
 
@@ -1058,12 +1082,12 @@ public static class ContractCatalog
         [
             Tier("rugged_terrain_1", "rugged_terrain", "環境：險峻地勢 I",
                 "每回合抽牌後於手牌插入 1 張【險峻地塊】（不可打出、保留）。於玩家回合打牌／操牌將其移至手牌最左或最右側時自動消耗並獲得 2 點護甲！",
-                ContractCategory.SpecialRule, 1, 150,
+                ContractCategory.SpecialRule, 1, 170,
                 new() { RuggedTerrainPerTurn = 1 },
                 benefitSummary: "打牌推至邊界自動消耗並 +2 護甲"),
             Tier("rugged_terrain_2", "rugged_terrain", "環境：險峻地勢 II",
                 "每回合於手牌插入 1 張【險峻地塊】（第 1、4、7...回合額外多塞 1 張）。於玩家回合將其移至手牌最左或最右側時自動消耗，每消耗 1 張獲得 2 點護甲！",
-                ContractCategory.SpecialRule, 2, 330,
+                ContractCategory.SpecialRule, 2, 380,
                 new() { RuggedTerrainPerTurn = 1, RuggedTerrainExtraCycleBonus = 1 },
                 benefitSummary: "每消耗 1 張地塊即獲得 +2 護甲")
         ], PreviewIconFile: "power_terrain.png"),
@@ -1072,12 +1096,12 @@ public static class ContractCatalog
         [
             Tier("piercing_bolts_1", "piercing_bolts", "目標：穿甲弩箭 I",
                 "全體敵人開場獲【穿甲弩箭 +25%】：攻擊帶有護甲（Block > 0）的玩家時傷害提高 25%（敵方意圖即時顯示變化）；【正收益】玩家單次攻擊 ≥15 傷害時獲得 3 點護甲！",
-                ContractCategory.SpecialRule, 1, 150,
+                ContractCategory.SpecialRule, 1, 170,
                 new() { EnemyStartPowers = [new(typeof(PiercingBoltsPower), 25)] },
                 benefitSummary: "單傷 ≥15 反擊時 +3 護甲"),
             Tier("piercing_bolts_2", "piercing_bolts", "目標：穿甲弩箭 II",
                 "全體敵人開場獲【穿甲弩箭 +40%】：攻擊帶有護甲（Block > 0）的玩家時傷害提高 40%（敵方意圖即時顯示變化）；【正收益】玩家單次攻擊 ≥15 傷害時獲得 5 點護甲！",
-                ContractCategory.SpecialRule, 2, 340,
+                ContractCategory.SpecialRule, 2, 390,
                 new() { EnemyStartPowers = [new(typeof(PiercingBoltsPower), 40)] },
                 benefitSummary: "單傷 ≥15 反擊時 +5 護甲")
         ], PreviewIconFile: "power_piercing.png"),
@@ -1086,7 +1110,7 @@ public static class ContractCatalog
         [
             Tier("low_visibility_3", "low_visibility", "環境：低能見度 III",
                 "隱藏所有敵人的行動意圖（顯示為 ?）。【正收益】全隊卡牌格擋值 +15%。",
-                ContractCategory.SpecialRule, 3, 560,
+                ContractCategory.SpecialRule, 3, 640,
                 new() { HideEnemyIntents = true, PlayerBlockMultiplier = 1.15m },
                 benefitSummary: "全隊格擋 +15%")
         ]),
@@ -1142,12 +1166,12 @@ public static class ContractCatalog
         [
             Tier("enemy_multihit_1", "enemy_multihit", "目標：反集群 I",
                 "敵人多段攻擊段數 +1（受【連擊過載】影響的多段攻擊單段傷害調整為原傷 70%）。【正收益】全體玩家開場獲得 1 層荊棘。",
-                ContractCategory.SpecialRule, 1, 190,
+                ContractCategory.SpecialRule, 1, 210,
                 new() { EnemyStartPowers = [new(typeof(MultiHitOverloadPower), 1)], PlayerStartPowers = [new(typeof(ThornsPower), 1)] },
                 benefitSummary: "開戰全隊獲 1 層荊棘"),
             Tier("enemy_multihit_2", "enemy_multihit", "目標：反集群 II",
                 "敵人多段攻擊段數 +2（受【連擊過載】影響的多段攻擊單段傷害調整為原傷 70%）。【正收益】全體玩家開場獲得 2 層荊棘。",
-                ContractCategory.SpecialRule, 2, 420,
+                ContractCategory.SpecialRule, 2, 460,
                 new() { EnemyStartPowers = [new(typeof(MultiHitOverloadPower), 2)], PlayerStartPowers = [new(typeof(ThornsPower), 2)] },
                 benefitSummary: "開戰全隊獲 2 層荊棘")
         ], PreviewIconFile: "power_multi_hit.png"),
@@ -1196,12 +1220,12 @@ public static class ContractCatalog
         [
             Tier("volatile_slug_1", "volatile_slug", "目標：高能源石蟲 I",
                 "所有敵人開場獲【高能自爆 6】：死亡時發生自爆，對全體存活玩家造成 6 點傷害（可被護甲格擋）。【正收益】每場戰勝全隊額外獲得 +15 金幣！",
-                ContractCategory.SpecialRule, 1, 130,
+                ContractCategory.SpecialRule, 1, 160,
                 new() { EnemyStartPowers = [new(typeof(VolatileSlugPower), 6)], VolatileSlugDeathDamage = 6, VictoryBonusGold = 15 },
                 benefitSummary: "擊殺前留盾防爆 · 戰勝額外 +15 金幣"),
             Tier("volatile_slug_2", "volatile_slug", "目標：高能源石蟲 II",
                 "所有敵人開場獲【高能自爆 10】：死亡時發生自爆，對全體存活玩家造成 10 點傷害（可被護甲格擋）。【正收益】每場戰勝全隊額外獲得 +28 金幣！",
-                ContractCategory.SpecialRule, 2, 300,
+                ContractCategory.SpecialRule, 2, 370,
                 new() { EnemyStartPowers = [new(typeof(VolatileSlugPower), 10)], VolatileSlugDeathDamage = 10, VictoryBonusGold = 28 },
                 benefitSummary: "擊殺前留盾防爆 · 戰勝額外 +28 金幣")
         ], PreviewIconFile: "power_volatile.png"),
@@ -1270,7 +1294,7 @@ public static class ContractCatalog
         [
             Tier("mp_focus_hunt_1", "mp_focus_hunt", "協同：獵殺標記 I",
                 "每回合輪換標記 1 人【獵殺標記】：全體敵怪集火目標（原傷 × 存活人數 × 70%），隊友護甲轉移保護；陣亡則敵方 +3 力量與 12 × 人數 護甲。【雙面刃收益】被標記主坦每回合額外 +1 能量並多抽 1 張牌！",
-                ContractCategory.Multiplayer, 1, 210,
+                ContractCategory.Multiplayer, 1, 230,
                 new()
                 {
                     EnableFocusHunt = true,
@@ -1283,7 +1307,7 @@ public static class ContractCatalog
                 benefitSummary: "被標記主坦：每回合 +1 能量、+1 抽牌"),
             Tier("mp_focus_hunt_2", "mp_focus_hunt", "協同：獵殺標記 II",
                 "每回合輪換標記 1 人【獵殺標記】：全體敵怪集火目標（原傷 × 存活人數 × 80%），隊友護甲轉移保護；陣亡則敵方 +5 力量與 20 × 人數 護甲。【雙面刃收益】被標記主坦每回合額外 +1 能量並多抽 2 張牌！",
-                ContractCategory.Multiplayer, 2, 450,
+                ContractCategory.Multiplayer, 2, 500,
                 new()
                 {
                     EnableFocusHunt = true,
@@ -1300,12 +1324,12 @@ public static class ContractCatalog
         [
             Tier("mp_fate_chain_1", "mp_fate_chain", "協同：命運鎖鏈 I",
                 "開戰全隊獲【命運鎖鏈 20%】：破甲傷害連帶波及隊友 20%。【雙面刃收益】每回合開始全隊每人獲得 +5 聯合護盾！",
-                ContractCategory.Multiplayer, 1, 190,
+                ContractCategory.Multiplayer, 1, 210,
                 new() { PlayerStartPowers = [new(typeof(FateChainPower), 20)], PlayerTurnStartBonusBlock = 5 },
                 benefitSummary: "每回合全隊每人 +5 聯合護盾"),
             Tier("mp_fate_chain_2", "mp_fate_chain", "協同：命運鎖鏈 II",
                 "開戰全隊獲【命運鎖鏈 35%】：破甲傷害連帶波及隊友 35%。【雙面刃收益】每回合開始全隊每人獲得 +8 聯合護盾！",
-                ContractCategory.Multiplayer, 2, 420,
+                ContractCategory.Multiplayer, 2, 460,
                 new() { PlayerStartPowers = [new(typeof(FateChainPower), 35)], PlayerTurnStartBonusBlock = 8 },
                 benefitSummary: "每回合全隊每人 +8 聯合護盾")
         ], PreviewIconFile: "power_fate_chain.png", MultiplayerOnly: true),
@@ -1314,7 +1338,7 @@ public static class ContractCatalog
         [
             Tier("mp_death_frenzy_1", "mp_death_frenzy", "協同：陣亡狂潮 I",
                 "任一隊友陣亡時敵人回血 20% 並 +2 力量。【雙面刃收益】全員存活贏得戰鬥時，全隊獲得 +25 金幣與回復 +2 HP！",
-                ContractCategory.Multiplayer, 1, 170,
+                ContractCategory.Multiplayer, 1, 190,
                 new()
                 {
                     TeammateDeathEnemyHealFraction = 0.20m,
@@ -1325,7 +1349,7 @@ public static class ContractCatalog
                 benefitSummary: "全員生還通關：+25 金幣、+2 HP"),
             Tier("mp_death_frenzy_2", "mp_death_frenzy", "協同：陣亡狂潮 II",
                 "任一隊友陣亡時敵人回血 30% 並 +4 力量。【雙面刃收益】全員存活贏得戰鬥時，全隊獲得 +45 金幣與回復 +3 HP！",
-                ContractCategory.Multiplayer, 2, 390,
+                ContractCategory.Multiplayer, 2, 430,
                 new()
                 {
                     TeammateDeathEnemyHealFraction = 0.30m,
@@ -1334,18 +1358,90 @@ public static class ContractCatalog
                     SurvivalVictoryBonusHeal = 3
                 },
                 benefitSummary: "全員生還通關：+45 金幣、+3 HP")
-        ], MultiplayerOnly: true)
+        ], MultiplayerOnly: true),
+
+        BuildFamily("mp_fire_rotation", "協同：火力輪換", "多人專屬（促融共競靈感）：每回合輪換 1 位「主攻手」增傷，其餘隊友降攻轉支援防禦", ContractCategory.Multiplayer,
+        [
+            Tier("mp_fire_rotation_1", "mp_fire_rotation", "協同：火力輪換 I",
+                "每回合輪換指定 1 名隊友獲得【主攻手】（攻擊傷害 +25%），其餘支援位隊友本回合攻擊傷害 -30%（逼迫隊友輪流打爆發、支援位專注護盾與上易傷）！",
+                ContractCategory.Multiplayer, 1, 190,
+                new() { FireRotationPrimaryBonus = 0.25m, FireRotationSupportPenalty = 0.30m },
+                benefitSummary: "輪值主攻手攻擊傷害 +25%"),
+            Tier("mp_fire_rotation_2", "mp_fire_rotation", "協同：火力輪換 II",
+                "每回合輪換指定 1 名隊友獲得【主攻手】（攻擊傷害 +35%），其餘支援位隊友本回合攻擊傷害 -45%！",
+                ContractCategory.Multiplayer, 2, 430,
+                new() { FireRotationPrimaryBonus = 0.35m, FireRotationSupportPenalty = 0.45m },
+                benefitSummary: "輪值主攻手攻擊傷害 +35%")
+        ], PreviewIconFile: "power_fire_rotation.png", MultiplayerOnly: true),
+
+        BuildFamily("mp_squad_breach", "協同：戰線連坐", "多人專屬防線檢定：一人破甲強化全敵；整回合全員零破甲則下回合全隊 +1 能量", ContractCategory.Multiplayer,
+        [
+            Tier("mp_squad_breach_1", "mp_squad_breach", "協同：戰線連坐 I",
+                "每當任一隊友承受敵方破甲傷害時，所有存活敵人立刻獲得 +1 力量（每回合每名隊友最多觸發 1 次）。【正收益】若整回合全隊全員「0 破甲」，下回合開始全隊每人額外 +1 能量！",
+                ContractCategory.Multiplayer, 1, 190,
+                new() { SquadBreachEnemyStrength = 1, SquadZeroBreachBonusEnergy = 1 },
+                benefitSummary: "全員零破甲完美防禦：下回合全隊 +1 能量"),
+            Tier("mp_squad_breach_2", "mp_squad_breach", "協同：戰線連坐 II",
+                "每當任一隊友承受敵方破甲傷害時，所有存活敵人立刻獲得 +1 力量且往全隊棄牌堆塞入 1 張【暈眩】（每回合首次破甲觸發塞牌）。【正收益】若整回合全隊全員「0 破甲」，下回合開始全隊每人額外 +1 能量！",
+                ContractCategory.Multiplayer, 2, 440,
+                new() { SquadBreachEnemyStrength = 1, SquadBreachDazedCount = 1, SquadZeroBreachBonusEnergy = 1 },
+                benefitSummary: "全員零破甲完美防禦：下回合全隊 +1 能量")
+        ], PreviewIconFile: "power_squad_breach.png", MultiplayerOnly: true),
+
+        BuildFamily("mp_shared_logistics", "協同：資源統籌", "多人專屬接力制：限制單人出牌上限，打滿上限立刻為其他隊友回能並抽牌", ContractCategory.Multiplayer,
+        [
+            Tier("mp_shared_logistics_1", "mp_shared_logistics", "協同：資源統籌 I",
+                "單名玩家每回合最多只能打出 6 張牌。【雙面刃收益】每當一名隊友打滿 6 張上限時，場上其他所有存活隊友立刻回復 +1 能量並抽 1 張牌！",
+                ContractCategory.Multiplayer, 1, 180,
+                new() { SharedLogisticsCardCap = 6 },
+                benefitSummary: "打滿 6 張上限：其他隊友立刻 +1 能量、抽 1 牌"),
+            Tier("mp_shared_logistics_2", "mp_shared_logistics", "協同：資源統籌 II",
+                "單名玩家每回合最多只能打出 5 張牌。【雙面刃收益】每當一名隊友打滿 5 張上限時，場上其他所有存活隊友立刻回復 +1 能量並抽 1 張牌！",
+                ContractCategory.Multiplayer, 2, 420,
+                new() { SharedLogisticsCardCap = 5 },
+                benefitSummary: "打滿 5 張上限：其他隊友立刻 +1 能量、抽 1 牌")
+        ], PreviewIconFile: "power_shared_logistics.png", MultiplayerOnly: true),
+
+        BuildFamily("mp_phalanx_link", "協同：盾陣聯防", "多人專屬團隊護盾：敵攻上升且自身降盾，但護甲同步分攤給血量最低的隊友", ContractCategory.Multiplayer,
+        [
+            Tier("mp_phalanx_link_1", "mp_phalanx_link", "協同：盾陣聯防 I",
+                "敵方攻擊傷害 +20%，且所有玩家自身格擋效率 -20%。【雙面刃收益】每當任一玩家透過卡牌或能力獲得護甲時，血量比例最低的 1 名其他存活隊友同步分得該護甲值的 30%！",
+                ContractCategory.Multiplayer, 1, 200,
+                new() { EnemyAttackBonus = 0.20m, PlayerBlockMultiplier = 0.80m, PhalanxShareFraction = 0.30m },
+                benefitSummary: "獲得護甲時分給血最低隊友 30% 護甲"),
+            Tier("mp_phalanx_link_2", "mp_phalanx_link", "協同：盾陣聯防 II",
+                "敵方攻擊傷害 +35%，且所有玩家自身格擋效率 -20%。【雙面刃收益】每當任一玩家透過卡牌或能力獲得護甲時，血量比例最低的 1 名其他存活隊友同步分得該護甲值的 25%！",
+                ContractCategory.Multiplayer, 2, 450,
+                new() { EnemyAttackBonus = 0.35m, PlayerBlockMultiplier = 0.80m, PhalanxShareFraction = 0.25m },
+                benefitSummary: "獲得護甲時分給血最低隊友 25% 護甲")
+        ], PreviewIconFile: "power_phalanx_link.png", MultiplayerOnly: true),
+
+        BuildFamily("mp_comms_jam", "協同：通訊干擾", "多人專屬回合接力：全隊少抽 1 牌，但先結束回合能幫尚未收尾的隊友即時抽牌補甲", ContractCategory.Multiplayer,
+        [
+            Tier("mp_comms_jam_1", "mp_comms_jam", "協同：通訊干擾 I",
+                "全體玩家每回合基礎抽牌 -1。【雙面刃收益】每當任一隊友主動結束回合時，所有尚未結束回合的其他存活隊友立刻抽 1 張牌（每名隊友每回合限觸發 1 次）！",
+                ContractCategory.Multiplayer, 1, 170,
+                new() { EveryTurnDrawPenalty = 1, CommsJamRelayDraw = 1 },
+                benefitSummary: "先結束回合：尚未收尾的隊友立刻抽 1 張牌"),
+            Tier("mp_comms_jam_2", "mp_comms_jam", "協同：通訊干擾 II",
+                "全體玩家每回合基礎抽牌 -1 且第 1 回合能量 -1。【雙面刃收益】每當任一隊友主動結束回合時，尚未結束回合的其他隊友立刻抽 1 張牌且全隊獲得 +6 護甲！",
+                ContractCategory.Multiplayer, 2, 390,
+                new() { EveryTurnDrawPenalty = 1, FirstTurnEnergyPenalty = 1, CommsJamRelayDraw = 1, CommsJamRelayBlock = 6 },
+                benefitSummary: "先結束回合：隊友抽 1 張牌且全隊 +6 護甲")
+        ], PreviewIconFile: "power_comms_jam.png", MultiplayerOnly: true)
     ];
 
     public static ContractOriginKind ResolveOriginKind(string familyId) => familyId switch
     {
-        "apex_blood_knight" or "apex_frostnova" or "zizai_shield_check" or "nervous_impairment" or "enemy_enrage" =>
+        "apex_blood_knight" or "apex_frostnova" or "zizai_shield_check" or "nervous_impairment" or "enemy_enrage" or
+        "mp_fire_rotation" or "mp_shared_logistics" =>
             ContractOriginKind.ArknightsInspired,
 
         "formation_synergy" or "frontline_advance" or "deflection_field" or "enemy_start_block" or
         "enemy_start_str" or "heal_reduce" or "shop_tax" or "gold_cut" or "reward_card_cut" or
         "enemy_artifact" or "enemy_thorns" or "enemy_bloodthirst" or "mutual_multihit" or
-        "mp_focus_hunt" or "mp_fate_chain" or "mp_death_frenzy" =>
+        "mp_focus_hunt" or "mp_fate_chain" or "mp_death_frenzy" or
+        "mp_squad_breach" or "mp_phalanx_link" or "mp_comms_jam" =>
             ContractOriginKind.SpireOriginal,
 
         _ => ContractOriginKind.OfficialArknights
@@ -1657,6 +1753,9 @@ public sealed class ContractRunState
     public decimal ExtraEnemyAttackBonusFraction => ActiveDefinitions.Sum(d => d.Effects.EnemyAttackBonus);
 
     [JsonIgnore]
+    public decimal ExtraEnemyBlockBonusFraction => ActiveDefinitions.Sum(d => d.Effects.EnemyBlockBonus);
+
+    [JsonIgnore]
     public int EnemyStartBlock => ActiveDefinitions.Sum(d => d.Effects.EnemyStartBlock);
 
     [JsonIgnore]
@@ -1665,10 +1764,22 @@ public sealed class ContractRunState
     public IEnumerable<ContractPowerGrant> GetEnemyStartPowers() =>
         ActiveDefinitions.SelectMany(d => d.Effects.EnemyStartPowers);
 
-    public IEnumerable<ContractPowerGrant> GetPlayerStartPowers() =>
-        AbyssModeActive
-            ? Array.Empty<ContractPowerGrant>()
-            : ActiveDefinitions.SelectMany(d => d.Effects.PlayerStartPowers);
+    private static bool IsPlayerNegativeDebuffPower(Type powerType) =>
+        powerType == typeof(NervousImpairmentPower) ||
+        powerType == typeof(NecrosisImpairmentPower) ||
+        powerType == typeof(TempoShacklePower) ||
+        powerType == typeof(FateChainPower) ||
+        powerType == typeof(VulnerablePower) ||
+        powerType == typeof(WeakPower) ||
+        powerType == typeof(FrailPower);
+
+    public IEnumerable<ContractPowerGrant> GetPlayerStartPowers()
+    {
+        IEnumerable<ContractPowerGrant> all = ActiveDefinitions.SelectMany(d => d.Effects.PlayerStartPowers);
+        return AbyssModeActive
+            ? all.Where(g => IsPlayerNegativeDebuffPower(g.PowerType))
+            : all;
+    }
 
     public int GetEnemyEnrageStrengthForRound(int roundNumber) =>
         ActiveDefinitions
@@ -1758,10 +1869,13 @@ public sealed class ContractRunState
     public int NutritiousVictoryMaxHp => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.NutritiousVictoryMaxHp);
 
     [JsonIgnore]
-    public int NervousImpairmentBurstDamage => ActiveDefinitions.Sum(d => d.Effects.NervousImpairmentBurstDamage);
+    public int NervousImpairmentBurstDamage => ActiveDefinitions.Max(d => (int?)d.Effects.NervousImpairmentBurstDamage) ?? 0;
 
     [JsonIgnore]
-    public int NervousImpairmentBurstWeak => ActiveDefinitions.Sum(d => d.Effects.NervousImpairmentBurstWeak);
+    public int NervousImpairmentBurstWeak => ActiveDefinitions.Max(d => (int?)d.Effects.NervousImpairmentBurstWeak) ?? 0;
+
+    [JsonIgnore]
+    public int NervousImpairmentBurstFrail => ActiveDefinitions.Max(d => (int?)d.Effects.NervousImpairmentBurstFrail) ?? 0;
 
     [JsonIgnore]
     public int MaxPowerCardsPerTurn
@@ -1952,6 +2066,48 @@ public sealed class ContractRunState
     [JsonIgnore]
     public int TeammateDeathEnemyStrength => ActiveDefinitions.Sum(d => d.Effects.TeammateDeathEnemyStrength);
 
+    [JsonIgnore]
+    public decimal FireRotationPrimaryBonus => ActiveDefinitions.Max(d => (decimal?)d.Effects.FireRotationPrimaryBonus) ?? 0m;
+
+    [JsonIgnore]
+    public decimal FireRotationSupportPenalty => ActiveDefinitions.Max(d => (decimal?)d.Effects.FireRotationSupportPenalty) ?? 0m;
+
+    [JsonIgnore]
+    public int SquadBreachEnemyStrength => ActiveDefinitions.Sum(d => d.Effects.SquadBreachEnemyStrength);
+
+    [JsonIgnore]
+    public int SquadBreachDazedCount => ActiveDefinitions.Sum(d => d.Effects.SquadBreachDazedCount);
+
+    [JsonIgnore]
+    public int SquadZeroBreachBonusEnergy => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.SquadZeroBreachBonusEnergy);
+
+    [JsonIgnore]
+    public int SharedLogisticsCardCap
+    {
+        get
+        {
+            int min = int.MaxValue;
+            foreach (ContractDefinition d in ActiveDefinitions)
+            {
+                if (d.Effects.SharedLogisticsCardCap > 0 && d.Effects.SharedLogisticsCardCap < min)
+                {
+                    min = d.Effects.SharedLogisticsCardCap;
+                }
+            }
+
+            return min == int.MaxValue ? 0 : min;
+        }
+    }
+
+    [JsonIgnore]
+    public decimal PhalanxShareFraction => AbyssModeActive ? 0m : ActiveDefinitions.Max(d => (decimal?)d.Effects.PhalanxShareFraction) ?? 0m;
+
+    [JsonIgnore]
+    public int CommsJamRelayDraw => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.CommsJamRelayDraw);
+
+    [JsonIgnore]
+    public int CommsJamRelayBlock => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.CommsJamRelayBlock);
+
     // === 階段 2：風險與收益並存正回饋聚合屬性（絕境協議模式下全數關閉） ===
     [JsonIgnore]
     public int VictoryBonusGold => AbyssModeActive ? 0 : ActiveDefinitions.Sum(d => d.Effects.VictoryBonusGold);
@@ -2050,6 +2206,52 @@ public sealed record ContractScoreBreakdown(
 
 public static class ContractScoring
 {
+    public const int FloorProgressWeightPerRisk = 5;
+    public const decimal AbyssVictoryScoreMultiplier = 1.30m;
+
+    public static readonly (string Grade, int MinScore)[] GradeThresholds =
+    [
+        ("EX", 25000),
+        ("SSS", 18000),
+        ("SS", 12000),
+        ("S", 7500),
+        ("A", 4000),
+        ("B", 1800),
+        ("C", 1)
+    ];
+
+    public static string EvaluateGrade(int finalScore)
+    {
+        foreach ((string grade, int minScore) in GradeThresholds)
+        {
+            if (finalScore >= minScore)
+            {
+                return grade;
+            }
+        }
+
+        return "-";
+    }
+
+    public static (string? NextGrade, int RemainingPoints, int NextThreshold, float SegmentProgress) GetNextGradeInfo(int finalScore)
+    {
+        int score = Math.Max(0, finalScore);
+        // 由低往高尋找第一個尚未達標的評級
+        for (int i = GradeThresholds.Length - 1; i >= 0; i--)
+        {
+            (string grade, int threshold) = GradeThresholds[i];
+            if (score < threshold)
+            {
+                int prevThreshold = i + 1 < GradeThresholds.Length ? GradeThresholds[i + 1].MinScore : 0;
+                int span = Math.Max(1, threshold - prevThreshold);
+                float progress = Math.Clamp((score - prevThreshold) / (float)span, 0f, 1f);
+                return (grade, threshold - score, threshold, progress);
+            }
+        }
+
+        return (null, 0, GradeThresholds[0].MinScore, 1f);
+    }
+
     public static ContractScoreBreakdown Calculate(
         DifficultyRunConfig difficultyConfig,
         ContractRunState contractState,
@@ -2058,14 +2260,14 @@ public static class ContractScoring
     {
         int risk = contractState.TotalRiskLevel;
         int baseScore = contractState.BaseContractScore;
-        int floorScore = Math.Max(0, totalFloors) * risk * 10;
+        int floorScore = Math.Max(0, totalFloors) * risk * FloorProgressWeightPerRisk;
 
         decimal totalInitialBonusPercent =
             (difficultyConfig.HpBonusBp + difficultyConfig.AttackBonusBp + difficultyConfig.BlockBonusBp) / 100m;
-        decimal actDiffMult = 1m + (totalInitialBonusPercent * 0.005m);
+        decimal actDiffMult = 1m + (totalInitialBonusPercent * 0.004m);
         decimal victoryMult = isVictory ? 1.5m : 1.0m;
         bool isAbyss = difficultyConfig.AbyssModeEnabled || contractState.AbyssModeActive;
-        decimal abyssMult = isAbyss ? 1.25m : 1.0m;
+        decimal abyssMult = isAbyss ? AbyssVictoryScoreMultiplier : 1.0m;
 
         // 比照方舟原作：啟用任一 0 分支援合約（協同戰術）時，結算分數歸零並標記為支援模式
         if (difficultyConfig.HasAnySupportContract)
@@ -2084,17 +2286,7 @@ public static class ContractScoring
 
         decimal rawTotal = (baseScore + floorScore) * actDiffMult * victoryMult * abyssMult;
         int finalScore = (int)DifficultyMath.RoundAwayFromZero(rawTotal);
-
-        string grade = finalScore switch
-        {
-            >= 8000 => "SSS",
-            >= 5500 => "SS",
-            >= 3500 => "S",
-            >= 2000 => "A",
-            >= 900 => "B",
-            > 0 => "C",
-            _ => "-"
-        };
+        string grade = EvaluateGrade(finalScore);
 
         return new ContractScoreBreakdown(
             risk,

@@ -38,6 +38,7 @@ public static class DifficultyPanel
         public HashSet<string> SelectedSupportIds { get; } = new(StringComparer.Ordinal);
         public Button AbyssModeButton { get; set; } = null!;
         public Label AbyssModeHintLabel { get; set; } = null!;
+        public List<Button> PresetButtons { get; } = [];
         public bool AbyssModeEnabled { get; set; }
 
         public Button ApplyButton { get; set; } = null!;
@@ -233,7 +234,7 @@ public static class DifficultyPanel
         {
             Text = "🔥 絕境協議（A10+ 終極試煉）：關閉",
             CustomMinimumSize = new Vector2(InnerWidth - 24f, 32f),
-            TooltipText = "啟用絕境協議：\n• 固定鎖定進階 10（A10）並禁用藍色支援合約\n• 取消所有一般詞條的雙面刃正收益（保留終極協議補償與藏品）\n• 第 3 幕雙重 Boss 後透過帥氣轉盤強制追加 1 個未簽終極協議（可破上限）與第 3 隻隨機 Boss\n• 最終 Boss 戰前全隊回 50% 血 ＋ 額外 1 次藏品三選一；通關總分 ×1.25！"
+            TooltipText = "啟用絕境協議：\n• 固定鎖定進階 10（A10）並禁用藍色支援合約\n• 強制基礎三維增幅至少 +20%（進第 2 幕 120%／第 3 幕 150%，可再調高）\n• 取消所有一般詞條的雙面刃正收益（保留終極協議補償與藏品）\n• 第 3 幕雙重 Boss 後透過轉盤強制追加 1 個未簽終極協議（可破上限）與第 3 隻隨機第 3 幕 Boss\n• 最終 Boss 戰前全隊回 50% 血 ＋ 額外 1 次藏品三選一；通關總分 ×1.30！"
         };
         TacticalTheme.ApplyButtonStyle(abyssBtn, TacticalButtonKind.Ghost, 13);
         abyssBtn.Pressed += () =>
@@ -243,6 +244,7 @@ public static class DifficultyPanel
             if (state.AbyssModeEnabled)
             {
                 state.SelectedSupportIds.Clear();
+                EnforceAbyssMinimumInputs(state);
                 if (state.ContractIntervalEdit.Text.Trim() == "0")
                 {
                     state.ContractIntervalEdit.Text = DifficultyRunConfig.DefaultContractIntervalFloors.ToString(CultureInfo.InvariantCulture);
@@ -258,7 +260,7 @@ public static class DifficultyPanel
 
         var abyssHint = new Label
         {
-            Text = "鎖定 A10｜無詞條正收益｜禁支援｜第 3 幕轉盤追加終極協議＋第 3 隻 Boss",
+            Text = "鎖定 A10｜基礎三維 ≥+20%｜無正收益｜禁支援｜第 3 幕轉盤第 3 隻 Boss",
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             CustomMinimumSize = new Vector2(InnerWidth - 24f, 0f)
         };
@@ -266,6 +268,15 @@ public static class DifficultyPanel
         abyssHint.AddThemeColorOverride("font_color", TacticalTheme.TextMuted);
         abyssVBox.AddChild(abyssHint);
         state.AbyssModeHintLabel = abyssHint;
+
+        // 一鍵預設難度檔（標準 / 高危 / 極限，點選後仍可手動微調）
+        var presetRow = new HBoxContainer();
+        presetRow.AddThemeConstantOverride("separation", 6);
+        body.AddChild(presetRow);
+
+        AddPresetButton(presetRow, state, "標準", "標準預設：血 +15% / 攻 +10% / 擋 +10%｜攻上限 180%｜單下上限 100｜間隔 8F\n（絕境模式下三維自動套用最低 +20% 下限）", 15, 10, 10, 180, 100, 8, TacticalButtonKind.Ghost);
+        AddPresetButton(presetRow, state, "高危", "高危預設：血 +25% / 攻 +20% / 擋 +20%｜攻上限 220%｜單下上限 125｜間隔 6F", 25, 20, 20, 220, 125, 6, TacticalButtonKind.GoldPrimary);
+        AddPresetButton(presetRow, state, "極限", "極限預設：血 +40% / 攻 +30% / 擋 +30%｜攻上限 260%｜單下上限 150｜間隔 5F", 40, 30, 30, 260, 150, 5, TacticalButtonKind.CrimsonPrimary);
 
         var hintLabel = new Label
         {
@@ -414,9 +425,10 @@ public static class DifficultyPanel
 
         resetButton.Pressed += () =>
         {
-            state.HpBonusEdit.Text = "0";
-            state.AttackBonusEdit.Text = "0";
-            state.BlockBonusEdit.Text = "0";
+            string floorStr = state.AbyssModeEnabled ? "20" : "0";
+            state.HpBonusEdit.Text = floorStr;
+            state.AttackBonusEdit.Text = floorStr;
+            state.BlockBonusEdit.Text = floorStr;
             state.AttackCapPercentEdit.Text = "0";
             state.AttackSingleHitCapEdit.Text = "0";
             state.ContractIntervalEdit.Text = DifficultyRunConfig.DefaultContractIntervalFloors.ToString(CultureInfo.InvariantCulture);
@@ -681,6 +693,10 @@ public static class DifficultyPanel
         state.AbyssModeEnabled = config.AbyssModeEnabled;
         UpdateAbyssButtonVisuals(state);
         state.AbyssModeButton.Disabled = !isHost;
+        foreach (Button presetBtn in state.PresetButtons)
+        {
+            presetBtn.Disabled = !isHost;
+        }
 
         UpdateSupportButtonVisuals(state);
         foreach (Button supBtn in state.SupportButtons.Values)
@@ -734,9 +750,65 @@ public static class DifficultyPanel
 
         RenderPreview(state, config);
         state.StatusLabel.Text = config.AbyssModeEnabled
-            ? "ABYSS // 絕境協議 A10+ 已套用並同步至大廳！"
+            ? "ABYSS // 絕境協議 A10+ 已套用（基礎三維最低 +20%）！"
             : "SYNC // 已套用並同步至大廳（開局鎖定）";
         Callable.From(() => RefitPanelSize(state)).CallDeferred();
+    }
+
+    private static void AddPresetButton(
+        HBoxContainer parentRow,
+        PanelState state,
+        string label,
+        string tooltip,
+        int hpPct,
+        int atkPct,
+        int blkPct,
+        int atkCapPct,
+        int singleHitCap,
+        int intervalFloors,
+        TacticalButtonKind kind)
+    {
+        var btn = new Button
+        {
+            Text = label,
+            TooltipText = tooltip,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0f, 28f)
+        };
+        TacticalTheme.ApplyButtonStyle(btn, kind, 12);
+        btn.Pressed += () =>
+        {
+            if (!state.IsHost) return;
+            int minPct = state.AbyssModeEnabled ? 20 : 0;
+            state.HpBonusEdit.Text = Math.Max(minPct, hpPct).ToString(CultureInfo.InvariantCulture);
+            state.AttackBonusEdit.Text = Math.Max(minPct, atkPct).ToString(CultureInfo.InvariantCulture);
+            state.BlockBonusEdit.Text = Math.Max(minPct, blkPct).ToString(CultureInfo.InvariantCulture);
+            state.AttackCapPercentEdit.Text = atkCapPct.ToString(CultureInfo.InvariantCulture);
+            state.AttackSingleHitCapEdit.Text = singleHitCap.ToString(CultureInfo.InvariantCulture);
+            state.ContractIntervalEdit.Text = intervalFloors.ToString(CultureInfo.InvariantCulture);
+            Apply(state);
+        };
+        state.PresetButtons.Add(btn);
+        parentRow.AddChild(btn);
+    }
+
+    private static void EnforceAbyssMinimumInputs(PanelState state)
+    {
+        const int minPct = 20;
+        if (!TryParseBonusPercent(state.HpBonusEdit.Text, out int hpBp) || hpBp < DifficultyRunConfig.AbyssMinBonusBp)
+        {
+            state.HpBonusEdit.Text = minPct.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (!TryParseBonusPercent(state.AttackBonusEdit.Text, out int atkBp) || atkBp < DifficultyRunConfig.AbyssMinBonusBp)
+        {
+            state.AttackBonusEdit.Text = minPct.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (!TryParseBonusPercent(state.BlockBonusEdit.Text, out int blkBp) || blkBp < DifficultyRunConfig.AbyssMinBonusBp)
+        {
+            state.BlockBonusEdit.Text = minPct.ToString(CultureInfo.InvariantCulture);
+        }
     }
 
     private static void UpdatePreviewFromInputs(PanelState state)

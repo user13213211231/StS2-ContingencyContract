@@ -183,11 +183,20 @@ public static class ContractSettlementPanel
         else
         {
             breakdownSb.AppendLine($"• 詞條基礎分：+{score.BaseContractScore:N0}");
-            breakdownSb.AppendLine($"• 樓層推進分（{totalFloors}F × Lv.{score.TotalRiskLevel} × 10）：+{score.FloorProgressScore:N0}");
+            breakdownSb.AppendLine($"• 樓層推進分（{totalFloors}F × Lv.{score.TotalRiskLevel} × {ContractScoring.FloorProgressWeightPerRisk}）：+{score.FloorProgressScore:N0}");
             breakdownSb.Append($"• 章節難度係數：×{score.ActDifficultyBonusMultiplier:0.00}");
             if (score.AbyssBonusMultiplier > 1m)
             {
                 breakdownSb.Append($"\n• 🔥 絕境協議加成（A10+ 無正收益・3 Boss）：×{score.AbyssBonusMultiplier:0.00}");
+            }
+            var (nextGrade, remPts, _, _) = ContractScoring.GetNextGradeInfo(score.FinalScore);
+            if (!string.IsNullOrEmpty(nextGrade))
+            {
+                breakdownSb.Append($"\n• 距下一評級 {nextGrade} 尚差：{remPts:N0} PTS");
+            }
+            else if (score.Grade == "EX")
+            {
+                breakdownSb.Append("\n• ★ 已達成最高評級【EX 絕境巔峰】！");
             }
         }
 

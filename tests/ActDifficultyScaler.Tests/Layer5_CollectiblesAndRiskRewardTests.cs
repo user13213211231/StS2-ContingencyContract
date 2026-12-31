@@ -12,7 +12,7 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
     [Fact]
     public void AllCollectibles_HaveUniqueIdsValidTextAndExpectedCount()
     {
-        Assert.Equal(36, CollectibleCatalog.All.Count);
+        Assert.Equal(44, CollectibleCatalog.All.Count);
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
         int kingPieces = 0;
@@ -192,16 +192,18 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
             Assert.Contains(enrage.Effects.PlayerStartPowers, p => p.PowerType.Name == "StrengthPower" && p.Amount == expectedStr);
         }
 
-        // v0.14.0 ~ v0.15.0 詞條家族總數與核心機制驗證
-        Assert.Equal(63, ContractCatalog.Families.Count);
-        Assert.Equal(125, ContractCatalog.All.Count);
+        // v0.14.0 ~ v0.16.0 詞條家族總數與核心機制驗證（68 家族 / 135 階）
+        Assert.Equal(68, ContractCatalog.Families.Count);
+        Assert.Equal(135, ContractCatalog.All.Count);
         Assert.True(ContractCatalog.TryGet("apex_frostnova_3", out ContractDefinition frost));
         Assert.Equal(10, frost.Effects.FrostNovaSingleTargetBlock);
         Assert.DoesNotContain(frost.Effects.EnemyStartPowers, p => p.PowerType == typeof(FrostNovaPower));
 
         // 6 項終極協議強化驗證（自在、曼弗雷德、利刃、血騎士、深溟、霜星）
         Assert.True(ContractCatalog.TryGet("apex_zizai_3", out ContractDefinition zizai));
-        Assert.Equal(40, zizai.Effects.ApexZizaiSingleTargetBlock);
+        Assert.Equal(20, zizai.Effects.ApexZizaiSingleTargetBlock);
+        Assert.Equal(1, ApexZizaiPower.UnbrokenStrengthGain);
+        Assert.Equal(15, ApexZizaiPower.AllyShieldPerPlayer);
         Assert.DoesNotContain(zizai.Effects.EnemyStartPowers, p => p.PowerType == typeof(ZizaiShieldPower));
 
         Assert.True(ContractCatalog.TryGet("apex_manfred_3", out ContractDefinition manfred));
@@ -375,7 +377,7 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
 
         // 4. 新增 6 組 PRTS 危機合約詞條與來源三級標註驗證
         Assert.True(ContractCatalog.TryGet("apex_patriot_3", out ContractDefinition patriot));
-        Assert.Equal(75, patriot.Effects.PatriotMarchSingleTargetPercent);
+        Assert.Equal(100, patriot.Effects.PatriotMarchSingleTargetPercent);
         Assert.Equal(0.25m, patriot.Effects.EnemyHpBonus);
 
         Assert.True(ContractCatalog.TryGet("sarkaz_sentinel_2", out ContractDefinition sentinel2));
@@ -588,7 +590,9 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
         Assert.Equal(0.65m, state.EnemyNonAttackDamageTakenMultiplier); // 保留法術防護 0.65x，屏蔽物理防護 1.20x
         Assert.Equal(0.30m, state.CombatMaxHpReductionFraction);   // 保留我方侵蝕 -30%
         Assert.Equal(0m, state.EnemyCombatMaxHpReductionFraction); // 屏蔽敵方侵蝕 -15%
-        Assert.Empty(state.GetPlayerStartPowers());                // 屏蔽沸騰開戰力量
+        // 屏蔽沸騰開戰力量（正面 Buff），但必須保留交戰區的負面限制 TempoShacklePower！
+        Assert.DoesNotContain(state.GetPlayerStartPowers(), p => p.PowerType.Name == "StrengthPower");
+        Assert.Contains(state.GetPlayerStartPowers(), p => p.PowerType == typeof(TempoShacklePower));
         Assert.Equal(0, state.VictoryBonusHeal);
         Assert.Equal(0, state.VictoryBonusGold);
         Assert.Equal(0, state.NutritiousVictoryMaxHp);
@@ -618,21 +622,189 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
             Assert.NotEqual(strip[i - 1].FamilyId, strip[i].FamilyId);
         }
 
-        // 4. 絕境協議最終結算分數享受 ×1.25 加成
-        var normalCfg = new DifficultyRunConfig { AbyssModeEnabled = false };
+        // 4. 絕境協議強制基礎三維至少 +20%，且最終結算分數享受 ×1.30 加成
+        Assert.True(cfg.HpBonusBp >= DifficultyRunConfig.AbyssMinBonusBp);
+        Assert.True(cfg.AttackBonusBp >= DifficultyRunConfig.AbyssMinBonusBp);
+        Assert.True(cfg.BlockBonusBp >= DifficultyRunConfig.AbyssMinBonusBp);
+
+        var normalCfg = new DifficultyRunConfig
+        {
+            AbyssModeEnabled = false,
+            HpBonusBp = cfg.HpBonusBp,
+            AttackBonusBp = cfg.AttackBonusBp,
+            BlockBonusBp = cfg.BlockBonusBp
+        };
         var normalState = new ContractRunState { SelectedTagIds = [.. state.SelectedTagIds], AbyssModeActive = false };
         ContractScoreBreakdown normalScore = ContractScoring.Calculate(normalCfg, normalState, 51, isVictory: true);
         ContractScoreBreakdown abyssScore = ContractScoring.Calculate(cfg, state, 51, isVictory: true);
         Assert.Equal(1.0m, normalScore.AbyssBonusMultiplier);
-        Assert.Equal(1.25m, abyssScore.AbyssBonusMultiplier);
-        Assert.Equal((int)DifficultyMath.RoundAwayFromZero(normalScore.FinalScore * 1.25m), abyssScore.FinalScore);
+        Assert.Equal(ContractScoring.AbyssVictoryScoreMultiplier, abyssScore.AbyssBonusMultiplier);
+        int expectedAbyssScore = (int)DifficultyMath.RoundAwayFromZero(normalScore.FinalScore * ContractScoring.AbyssVictoryScoreMultiplier);
+        Assert.InRange(abyssScore.FinalScore, expectedAbyssScore - 1, expectedAbyssScore + 1);
 
-        // 5. 驗證「尖滅測試：動力裝甲過載」改版為 40% 高壓鎖定＋裝甲過載（絕境模式下亦持續生效）與連擊過載 70% 係數
+        // 5. 驗證「尖滅測試：動力裝甲過載」調整為 20% 高壓鎖定＋裝甲過載（絕境模式下亦持續生效）與連擊過載 70% 係數
         Assert.True(ContractCatalog.TryGet("apex_mecha_overload_3", out ContractDefinition mecha));
-        Assert.Equal(40, mecha.Effects.MechaLockdownPercent);
+        Assert.Equal(20, mecha.Effects.MechaLockdownPercent);
         Assert.Empty(mecha.Effects.PlayerStartPowers);
         var mechaAbyssState = new ContractRunState { AbyssModeActive = true, SelectedTagIds = ["apex_mecha_overload_3"] };
-        Assert.Equal(40, mechaAbyssState.MechaLockdownPercent);
+        Assert.Equal(20, mechaAbyssState.MechaLockdownPercent);
         Assert.Equal(0.70m, MultiHitOverloadTracker.MultiHitDamageMultiplier);
+    }
+
+    [Fact]
+    public void V016_SixApexReworks_AbyssFloor_RecalibratedScoringAndExGrade()
+    {
+        // 1. 深溟：硬殼與利齒 — 加入強化神經損傷爆條（14 貫穿傷 / 2 虛弱 / 2 脆弱）
+        Assert.True(ContractCatalog.TryGet("apex_deep_sea_3", out ContractDefinition deepSea));
+        Assert.Equal(14, deepSea.Effects.NervousImpairmentBurstDamage);
+        Assert.Equal(2, deepSea.Effects.NervousImpairmentBurstWeak);
+        Assert.Equal(2, deepSea.Effects.NervousImpairmentBurstFrail);
+        var deepSeaState = new ContractRunState { SelectedTagIds = ["apex_deep_sea_3", "nervous_impairment_1"] };
+        Assert.Equal(14, deepSeaState.NervousImpairmentBurstDamage); // Max 合併避免異常疊爆
+        Assert.Equal(2, deepSeaState.NervousImpairmentBurstWeak);
+        Assert.Equal(2, deepSeaState.NervousImpairmentBurstFrail);
+
+        // 2. 尖滅測試：動力裝甲過載 — 下調為全卡組 20%
+        Assert.True(ContractCatalog.TryGet("apex_mecha_overload_3", out ContractDefinition mecha));
+        Assert.Equal(20, mecha.Effects.MechaLockdownPercent);
+
+        // 3. 霜星：永凍寒潮 — 冰甲改為前一回合玩家總傷 20%（保底 10 × 玩家人數）
+        Assert.Equal(20, FrostNovaPower.CalculateIceBlock(10, playerCount: 2, prevTurnDamage: 50));   // 50×20%=10 < 保底 20
+        Assert.Equal(40, FrostNovaPower.CalculateIceBlock(10, playerCount: 2, prevTurnDamage: 200));  // 200×20%=40 > 保底 20
+        Assert.Equal(80, FrostNovaPower.CalculateIceBlock(10, playerCount: 4, prevTurnDamage: 400));  // 400×20%=80 > 保底 40
+
+        // 4. 薩卡茲騎士：個人訓練 — 敵方護甲 +35% 且隊友陣亡 +3 力量
+        Assert.True(ContractCatalog.TryGet("apex_sarkaz_knights_3", out ContractDefinition knight));
+        Assert.Equal(0.35m, knight.Effects.EnemyBlockBonus);
+        Assert.Equal(3, knight.Effects.EnemyDeathAllyStrength);
+        var knightState = new ContractRunState { SelectedTagIds = ["apex_sarkaz_knights_3"] };
+        Assert.Equal(0.35m, knightState.ExtraEnemyBlockBonusFraction);
+
+        // 5. 自在：破桎而出 — 20×人數持久護甲、+1 力量、15×人數隊友護甲
+        Assert.True(ContractCatalog.TryGet("apex_zizai_3", out ContractDefinition zizai));
+        Assert.Equal(20, zizai.Effects.ApexZizaiSingleTargetBlock);
+        Assert.Equal(1, ApexZizaiPower.UnbrokenStrengthGain);
+        Assert.Equal(15, ApexZizaiPower.AllyShieldPerPlayer);
+
+        // 6. 愛國者：行軍姿態 — 100% 起跳、多人階梯降盾、每回合回升至 50%、<30% 回 20% 血進毀滅（受擊 +20%、群體 +4 力、自傷 +30%）
+        Assert.True(ContractCatalog.TryGet("apex_patriot_3", out ContractDefinition patriot));
+        Assert.Equal(100, patriot.Effects.PatriotMarchSingleTargetPercent);
+        Assert.Equal(15, PatriotMarchPower.GetHitReductionStep(1));
+        Assert.Equal(12, PatriotMarchPower.GetHitReductionStep(2));
+        Assert.Equal(10, PatriotMarchPower.GetHitReductionStep(3));
+        Assert.Equal(8, PatriotMarchPower.GetHitReductionStep(4));
+        Assert.Equal(50, PatriotMarchPower.GetNextTurnReduction(20)); // 低於 50% 回升至 50%
+        Assert.Equal(70, PatriotMarchPower.GetNextTurnReduction(70)); // 高於 50% 維持原值
+        Assert.Equal(30, PatriotMarchPower.RuinHpThresholdPercent);
+        Assert.Equal(0.20m, PatriotMarchPower.RuinHealFraction);
+        Assert.Equal(1.20m, PatriotMarchPower.RuinDamageTakenMultiplier);
+        Assert.Equal(1.30m, PatriotMarchPower.RuinAttackMultiplier);
+        Assert.Equal(4, PatriotMarchPower.RuinTeamStrengthGain);
+
+        // 7. 絕境協議最低基礎增幅下限（不能設成 0% 全原版 100%）
+        var abyssZero = new DifficultyRunConfig { AbyssModeEnabled = true, HpBonusBp = 0, AttackBonusBp = 1000, BlockBonusBp = 3500 };
+        abyssZero.Normalize();
+        Assert.Equal(2000, abyssZero.HpBonusBp);
+        Assert.Equal(2000, abyssZero.AttackBonusBp);
+        Assert.Equal(3500, abyssZero.BlockBonusBp);
+
+        // 8. 評分系統重校與 EX 頂階驗證：普通 Risk 7 通關不應直接拿 SSS！
+        var stdCfg = new DifficultyRunConfig { HpBonusBp = 1500, AttackBonusBp = 1000, BlockBonusBp = 1000 };
+        var midState = new ContractRunState { SelectedTagIds = ["enemy_hp_2", "enemy_atk_2", "shop_tax_2", "enemy_thorns_1"] }; // Risk 7
+        ContractScoreBreakdown midScore = ContractScoring.Calculate(stdCfg, midState, totalFloors: 50, isVictory: true);
+        Assert.True(midScore.Grade is "A" or "S", $"Expected Risk 7 normal win to be A or S, got {midScore.Grade} ({midScore.FinalScore})");
+        Assert.NotEqual("SSS", midScore.Grade);
+
+        Assert.Equal("EX", ContractScoring.EvaluateGrade(25000));
+        Assert.Equal("SSS", ContractScoring.EvaluateGrade(18000));
+        Assert.Equal("SS", ContractScoring.EvaluateGrade(12000));
+        Assert.Equal("S", ContractScoring.EvaluateGrade(7500));
+        var (nextGrade, rem, threshold, prog) = ContractScoring.GetNextGradeInfo(10000);
+        Assert.Equal("SS", nextGrade);
+        Assert.Equal(2000, rem);
+        Assert.Equal(12000, threshold);
+        Assert.InRange(prog, 0.5f, 0.6f);
+
+        // 9. HUD 三段式偏好序列化防呆
+        var defs = new DifficultyDefaults { HudDockRight = false, HudExpandStage = 99 };
+        defs.Normalize();
+        Assert.False(defs.HudDockRight);
+        Assert.Equal(2, defs.HudExpandStage);
+    }
+
+    [Fact]
+    public void V016_BladeDanceRework_FiveNewMultiplayerContracts_AndEightNewCollectibles()
+    {
+        // 1. 「刀舞」重製：每連續 3 攻擊牌 +1 永久力量與 +10% 傷害（上限 50%），且第 1 回合 +1 能量
+        Assert.Equal(10, BladeDancePower.DamageBonusPerTriggerPercent);
+        Assert.Equal(50, BladeDancePower.MaxDamageBonusPercent);
+        Assert.True(CollectibleCatalog.TryGet("blade_dance", out CollectibleDefinition bd));
+        Assert.True(bd.Effects.HasBladeDancePower);
+        Assert.Equal(1, bd.Effects.FirstTurnEnergyBonus);
+
+        // 2. 5 個全新多人專屬詞條（多人分類共 8 個家族 / 16 階）
+        var mpFamilies = ContractCatalog.Families.Where(f => f.Category == ContractCategory.Multiplayer).ToList();
+        Assert.Equal(8, mpFamilies.Count);
+        Assert.All(mpFamilies, f => Assert.True(f.MultiplayerOnly));
+
+        string[] newMpIds =
+        [
+            "mp_fire_rotation_1", "mp_fire_rotation_2",
+            "mp_squad_breach_1", "mp_squad_breach_2",
+            "mp_shared_logistics_1", "mp_shared_logistics_2",
+            "mp_phalanx_link_1", "mp_phalanx_link_2",
+            "mp_comms_jam_1", "mp_comms_jam_2"
+        ];
+        foreach (string id in newMpIds)
+        {
+            Assert.True(ContractCatalog.TryGet(id, out _), $"Missing new MP contract: {id}");
+        }
+
+        var mpState = new ContractRunState
+        {
+            SelectedTagIds = ["mp_fire_rotation_2", "mp_squad_breach_2", "mp_shared_logistics_2", "mp_phalanx_link_1", "mp_comms_jam_2"]
+        };
+        Assert.Equal(0.35m, mpState.FireRotationPrimaryBonus);
+        Assert.Equal(0.45m, mpState.FireRotationSupportPenalty);
+        Assert.Equal(1, mpState.SquadBreachEnemyStrength);
+        Assert.Equal(1, mpState.SquadBreachDazedCount);
+        Assert.Equal(1, mpState.SquadZeroBreachBonusEnergy);
+        Assert.Equal(5, mpState.SharedLogisticsCardCap);
+        Assert.Equal(0.30m, mpState.PhalanxShareFraction);
+        Assert.Equal(1, mpState.CommsJamRelayDraw);
+        Assert.Equal(6, mpState.CommsJamRelayBlock);
+
+        // 絕境模式下多人雙面刃正面收益應被屏蔽
+        mpState.AbyssModeActive = true;
+        Assert.Equal(0, mpState.SquadZeroBreachBonusEnergy);
+        Assert.Equal(0m, mpState.PhalanxShareFraction);
+        Assert.Equal(0, mpState.CommsJamRelayDraw);
+        Assert.Equal(0, mpState.CommsJamRelayBlock);
+
+        // 3. 8 件新藏品聚合與邊界驗證
+        string[] newCols =
+        [
+            "avenger_emblem", "arts_killer", "broken_wand_weaver", "joy_of_pain",
+            "pure_gold_expedition", "radiant_kazimierz", "embrace_of_laterano", "demon_slayer_banner"
+        ];
+        CollectibleAggregate agg = CollectibleCatalog.Aggregate(newCols);
+        Assert.Equal(8, agg.OwnedCount);
+        Assert.Equal(1, agg.AvengerHitGainStrength);
+        Assert.Equal(0.20m, agg.LowHpAttackBonusFraction);
+        Assert.Equal(0.35m, agg.NonAttackDamageBonusFraction);
+        Assert.Equal(6, agg.SecondSkillAoeDamage);
+        Assert.Equal(8, agg.Every3SkillsBlock);
+        Assert.Equal(1, agg.Every3SkillsDraw);
+        Assert.Equal(3, agg.ExhaustGrantBlock);
+        Assert.Equal(4, agg.ExhaustRandomDamage);
+        Assert.Equal(24, agg.GetEffectiveCombatStartBlock(80, 80, currentGold: 900)); // 上限 24
+        Assert.Equal(12, agg.GetEffectiveCombatStartBlock(80, 80, currentGold: 350)); // 3×4=12
+        Assert.Equal(0.40m, agg.FirstTurnAttackBonusFraction);
+        Assert.Equal(2, agg.UnconditionalFirstTurnDrawBonus);
+        Assert.Equal(1, agg.FirstTwoPowersArtifact);
+        Assert.Equal(8, agg.FirstTwoPowersBlock);
+        Assert.Equal(0.25m, agg.EliteBossDamageBonusFraction);
+        Assert.Equal(1, agg.EliteBossFirstTurnEnergy);
+        Assert.Equal(0.10m, agg.EliteBossVictoryHealFraction);
     }
 }

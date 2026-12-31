@@ -168,8 +168,37 @@ public sealed record CollectibleEffectSpec
     public bool HasSurvivorContractScaling { get; init; }
     public decimal SurvivorContractDamageCap { get; init; }
 
-    /// <summary>「刀舞」：開戰賦予【刀舞】狀態（每打 1 張攻擊牌 +1 臨時力量，每連續打 3 張攻擊牌 +1 永久力量）。</summary>
+    /// <summary>「刀舞」：開戰賦予【刀舞】狀態（每打 1 張攻擊牌 +1 臨時力量，每連續打 3 張攻擊牌 +1 永久力量並 +10% 傷害，上限 50%）。</summary>
     public bool HasBladeDancePower { get; init; }
+
+    // === v0.16.0 新增 8 件經典方舟集成戰略藏品效果 ===
+    /// <summary>「復仇者」：承受敵方破甲傷害時本場永久獲得的力量（每回合最多觸發 2 次）。</summary>
+    public int AvengerHitGainStrength { get; init; }
+
+    /// <summary>「法術殺手」：所有非攻擊傷害加成比例與每回合第 2 張技能牌全體傷害。</summary>
+    public decimal NonAttackDamageBonusFraction { get; init; }
+    public int SecondSkillAoeDamage { get; init; }
+
+    /// <summary>斷杖·織法者：每回合每打出 3 張技能牌獲得的護甲與抽牌。</summary>
+    public int Every3SkillsBlock { get; init; }
+    public int Every3SkillsDraw { get; init; }
+
+    /// <summary>「苦痛的快樂」：每消耗 1 張牌獲得的護甲與對隨機敵人傷害。</summary>
+    public int ExhaustGrantBlock { get; init; }
+    public int ExhaustRandomDamage { get; init; }
+
+    /// <summary>赤金的遠征：每持有 100 金幣開戰獲得的護甲（及上限）。</summary>
+    public int CombatStartBlockPer100Gold { get; init; }
+    public int CombatStartBlockPer100GoldCap { get; init; }
+
+    /// <summary>「聖城之擁」：每場戰鬥前 2 張能力牌賦予的人工製品與護甲。</summary>
+    public int FirstTwoPowersArtifact { get; init; }
+    public int FirstTwoPowersBlock { get; init; }
+
+    /// <summary>「討魔義旗」：面對菁英／Boss 房的全傷害加成、首回合額外能量與勝後最大生命回復比例。</summary>
+    public decimal EliteBossDamageBonusFraction { get; init; }
+    public int EliteBossFirstTurnEnergy { get; init; }
+    public decimal EliteBossVictoryHealFraction { get; init; }
 }
 
 public sealed record CollectibleDefinition(
@@ -252,6 +281,21 @@ public sealed class CollectibleAggregate
     public decimal SurvivorContractDamageCap { get; init; }
     public bool HasBladeDancePower { get; init; }
 
+    public int AvengerHitGainStrength { get; init; }
+    public decimal NonAttackDamageBonusFraction { get; init; }
+    public int SecondSkillAoeDamage { get; init; }
+    public int Every3SkillsBlock { get; init; }
+    public int Every3SkillsDraw { get; init; }
+    public int ExhaustGrantBlock { get; init; }
+    public int ExhaustRandomDamage { get; init; }
+    public int CombatStartBlockPer100Gold { get; init; }
+    public int CombatStartBlockPer100GoldCap { get; init; }
+    public int FirstTwoPowersArtifact { get; init; }
+    public int FirstTwoPowersBlock { get; init; }
+    public decimal EliteBossDamageBonusFraction { get; init; }
+    public int EliteBossFirstTurnEnergy { get; init; }
+    public decimal EliteBossVictoryHealFraction { get; init; }
+
     public bool HasKingThreePieceBonus => KingPieceCount >= 3;
 
     /// <summary>國王套裝壓血判定（生命值 ≤ 50% 最大生命時啟動）。</summary>
@@ -298,8 +342,16 @@ public sealed class CollectibleAggregate
         return bonus;
     }
 
-    public int GetEffectiveCombatStartBlock(int currentHp, int maxHp) =>
-        IsLowHpActive(currentHp, maxHp) ? CombatStartBlock : 0;
+    public int GetEffectiveCombatStartBlock(int currentHp, int maxHp, int currentGold = 0)
+    {
+        int total = IsLowHpActive(currentHp, maxHp) ? CombatStartBlock : 0;
+        if (CombatStartBlockPer100Gold > 0 && currentGold >= 100)
+        {
+            int raw = (currentGold / 100) * CombatStartBlockPer100Gold;
+            total += CombatStartBlockPer100GoldCap > 0 ? Math.Min(CombatStartBlockPer100GoldCap, raw) : raw;
+        }
+        return total;
+    }
 
     public int GetEffectiveTurnStartBlock(int currentHp, int maxHp) =>
         UnconditionalTurnStartBlock + (IsLowHpActive(currentHp, maxHp) ? TurnStartBlock : 0);
@@ -659,7 +711,7 @@ public static class CollectibleCatalog
             CollectibleRarity.Legendary,
             CollectibleCategory.Offense,
             "「舞台上的刀光轉瞬即逝，只有最敏捷的舞者能接住它的節拍。」",
-            "每場戰鬥開始獲得【刀舞】（每回合每打出 1 張攻擊牌獲得 +1 臨時力量，每連續打出 3 張攻擊牌獲得 +1 永久力量），且第 1 回合額外獲得 +1 點能量。",
+            "每場戰鬥開始獲得【刀舞】（每回合每打出 1 張攻擊牌獲得 +1 臨時力量，每連續打出 3 張攻擊牌獲得 +1 永久力量與 +10% 傷害，上限 +50%），且第 1 回合額外獲得 +1 點能量。",
             new() { HasBladeDancePower = true, FirstTurnEnergyBonus = 1 }),
         new(
             "the_great_silence",
@@ -743,7 +795,74 @@ public static class CollectibleCatalog
             "「雖然帝國早已傾覆，但在黑市裡這張支票依然擁有驚人的購買力。」",
             "立刻獲得 220 金幣，且商店內所有商品價格額外 -15%。",
             new() { ShopPriceMultiplier = 0.85m },
-            new ContractSignupReward { Gold = 220 })
+            new ContractSignupReward { Gold = 220 }),
+
+        // === 🌟 v0.16.0 新增 8 件經典方舟集成戰略藏品（合計 44 件） ===
+        new(
+            "avenger_emblem",
+            "「復仇者」",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Offense,
+            "「復仇者從不會遺忘身上的每一道傷痕，它們終將化為炙熱的刀刃。」",
+            "每場戰鬥承受敵方破甲傷害時永久獲得 +1 力量（每回合最多觸發 2 次）；生命值 ≤50% 時所有攻擊傷害額外 +20%。",
+            new() { AvengerHitGainStrength = 1, LowHpAttackBonusFraction = 0.20m }),
+        new(
+            "arts_killer",
+            "「法術殺手」",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Offense,
+            "「專為撕裂高魔抗目標打造的源石增幅器，連最微弱的法術餘波都足以致命。」",
+            "你的所有非攻擊傷害（毒／充能球／能力／藏品直傷）額外 +35%，且每回合打出第 2 張技能牌時對全體敵人造成 6 點非攻擊傷害。",
+            new() { NonAttackDamageBonusFraction = 0.35m, SecondSkillAoeDamage = 6 }),
+        new(
+            "broken_wand_weaver",
+            "斷杖·織法者",
+            CollectibleRarity.Common,
+            CollectibleCategory.Defense,
+            "「雖然杖身早已斷裂，但殘留的織法紋路仍在指引著穩定的法術節拍。」",
+            "每回合每打出 3 張技能牌，立刻獲得 8 點護甲並抽 1 張牌。",
+            new() { Every3SkillsBlock = 8, Every3SkillsDraw = 1 }),
+        new(
+            "joy_of_pain",
+            "「苦痛的快樂」",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Offense,
+            "「唯有在燃盡一切的痛楚之中，劇團的演出才真正抵達高潮。」",
+            "每當你消耗（Exhaust）1 張牌時，立刻獲得 3 點護甲並對隨機 1 名敵人造成 4 點傷害。",
+            new() { ExhaustGrantBlock = 3, ExhaustRandomDamage = 4 }),
+        new(
+            "pure_gold_expedition",
+            "赤金的遠征",
+            CollectibleRarity.Common,
+            CollectibleCategory.Economy,
+            "「沉甸甸的赤金箱子既是商隊的財富，必要時也能充當最可靠的掩體。」",
+            "立刻獲得 120 金幣；每持有 100 金幣，戰鬥開始時獲得 +4 點護甲（上限 +24），且之後所有戰鬥金幣掉落額外 +20%。",
+            new() { CombatStartBlockPer100Gold = 4, CombatStartBlockPer100GoldCap = 24, GoldGainMultiplier = 1.20m },
+            new ContractSignupReward { Gold = 120 }),
+        new(
+            "radiant_kazimierz",
+            "《光耀卡西米爾》",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.Offense,
+            "「記載著騎士競技場黃金時代的輝煌典籍，翻開扉頁便彷彿聽見衝鋒號角。」",
+            "每場戰鬥第 1 回合所有攻擊傷害額外 +40%，且第 1 回合額外抽 2 張牌。",
+            new() { FirstTurnAttackBonusFraction = 0.40m, UnconditionalFirstTurnDrawBonus = 2 }),
+        new(
+            "embrace_of_laterano",
+            "「聖城之擁」",
+            CollectibleRarity.Rare,
+            CollectibleCategory.Defense,
+            "「來自拉特蘭聖城的加護印記，為築起陣線的守衛披上神聖光環。」",
+            "每場戰鬥你打出的前 2 張能力牌（Power），每張皆立刻賦予你 1 層人工製品與 +8 點護甲。",
+            new() { FirstTwoPowersArtifact = 1, FirstTwoPowersBlock = 8 }),
+        new(
+            "demon_slayer_banner",
+            "「討魔義旗」",
+            CollectibleRarity.Legendary,
+            CollectibleCategory.Offense,
+            "「曾在薩卡茲戰場上獵獵作響的旗幟，越是面對強敵越顯鋒芒。」",
+            "面對菁英或 Boss 戰鬥時，你的所有傷害額外 +25%、第 1 回合額外獲得 +1 點能量，且擊敗菁英／Boss 後額外回復 10% 最大生命。",
+            new() { EliteBossDamageBonusFraction = 0.25m, EliteBossFirstTurnEnergy = 1, EliteBossVictoryHealFraction = 0.10m })
     ];
 
     private static readonly Dictionary<string, CollectibleDefinition> ById =
@@ -775,6 +894,10 @@ public static class CollectibleCatalog
         bool hasSurvivor = false;
         decimal survivorCap = 0m;
         bool hasBladeDance = false;
+        int avengerHitStr = 0, secondSkillAoe = 0, every3SkillsBlk = 0, every3SkillsDraw = 0;
+        int exhaustBlk = 0, exhaustDmg = 0, goldStartBlk = 0, goldStartBlkCap = 0;
+        int first2PwrArt = 0, first2PwrBlk = 0, eliteBossEnergy = 0;
+        decimal nonAtkBonus = 0m, eliteBossDmg = 0m, eliteBossHeal = 0m;
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (string id in ownedIds)
@@ -851,6 +974,21 @@ public static class CollectibleCatalog
             {
                 hasBladeDance = true;
             }
+
+            avengerHitStr += e.AvengerHitGainStrength;
+            nonAtkBonus += e.NonAttackDamageBonusFraction;
+            secondSkillAoe += e.SecondSkillAoeDamage;
+            every3SkillsBlk += e.Every3SkillsBlock;
+            every3SkillsDraw += e.Every3SkillsDraw;
+            exhaustBlk += e.ExhaustGrantBlock;
+            exhaustDmg += e.ExhaustRandomDamage;
+            goldStartBlk += e.CombatStartBlockPer100Gold;
+            goldStartBlkCap += e.CombatStartBlockPer100GoldCap;
+            first2PwrArt += e.FirstTwoPowersArtifact;
+            first2PwrBlk += e.FirstTwoPowersBlock;
+            eliteBossDmg += e.EliteBossDamageBonusFraction;
+            eliteBossEnergy += e.EliteBossFirstTurnEnergy;
+            eliteBossHeal += e.EliteBossVictoryHealFraction;
         }
 
         return new CollectibleAggregate
@@ -908,7 +1046,21 @@ public static class CollectibleCatalog
             NonCombatRoomGold = nonCombatGold,
             HasSurvivorContractScaling = hasSurvivor,
             SurvivorContractDamageCap = survivorCap,
-            HasBladeDancePower = hasBladeDance
+            HasBladeDancePower = hasBladeDance,
+            AvengerHitGainStrength = avengerHitStr,
+            NonAttackDamageBonusFraction = nonAtkBonus,
+            SecondSkillAoeDamage = secondSkillAoe,
+            Every3SkillsBlock = every3SkillsBlk,
+            Every3SkillsDraw = every3SkillsDraw,
+            ExhaustGrantBlock = exhaustBlk,
+            ExhaustRandomDamage = exhaustDmg,
+            CombatStartBlockPer100Gold = goldStartBlk,
+            CombatStartBlockPer100GoldCap = goldStartBlkCap,
+            FirstTwoPowersArtifact = first2PwrArt,
+            FirstTwoPowersBlock = first2PwrBlk,
+            EliteBossDamageBonusFraction = eliteBossDmg,
+            EliteBossFirstTurnEnergy = eliteBossEnergy,
+            EliteBossVictoryHealFraction = eliteBossHeal
         };
     }
 

@@ -97,6 +97,7 @@ internal static class TacticalTheme
 
     public static Color GetGradeColor(string grade) => grade switch
     {
+        "EX" => new Color(1.0f, 0.25f, 0.42f),   // 絕境緋金霓虹紅
         "SSS" => CrimsonBright,
         "SS" => new Color(1.0f, 0.66f, 0.20f),
         "S" => GoldBright,

@@ -119,6 +119,7 @@ public sealed class PlayerTacticalStatsSnapshot
 
         decimal totalNonAtk = (1m + contracts.PlayerNonAttackDamageBonusFraction)
                               * (1m + col.AllDamageBonusFraction)
+                              * (1m + col.NonAttackDamageBonusFraction)
                               * contracts.EnemyNonAttackDamageTakenMultiplier;
 
         int contractStartStr = contracts.GetPlayerStartPowers()
@@ -146,7 +147,7 @@ public sealed class PlayerTacticalStatsSnapshot
 
         int startBlock = contracts.PlayerCombatStartBonusBlock
             + (config.HasSupport(SupportContractCatalog.PrepId) ? 15 : 0)
-            + col.GetEffectiveCombatStartBlock(currentHp, maxHp);
+            + col.GetEffectiveCombatStartBlock(currentHp, maxHp, currentGold);
 
         int turnStartBlock = contracts.PlayerTurnStartBonusBlock
             + col.GetEffectiveTurnStartBlock(currentHp, maxHp);
@@ -445,12 +446,16 @@ public static class PlayerStatsOverlay
         sb.AppendLine($"• 開戰常駐力量：{FmtSigned(s.TotalStartStrength)}（詞條 {FmtSigned(s.ContractStartStrength)} ｜ 藏品 {FmtSigned(s.CollectibleStartStrength)}）");
         if (s.StartMultiHitBonus > 0) sb.AppendLine($"• 多段攻擊段數：+{s.StartMultiHitBonus} 段");
         if (s.GoldenChaliceCurrentBonus > 0m) sb.AppendLine($"• 金酒之杯目前增傷：+{s.GoldenChaliceCurrentBonus * 100m:0.#}%（依 {s.CurrentGold}G）");
-        if (s.Collectibles.HasBladeDancePower) sb.AppendLine("• 「刀舞」開戰啟用：打攻擊牌 +1 臨時力量，連打 3 攻擊 +1 永久力量");
+        if (s.Collectibles.HasBladeDancePower) sb.AppendLine("• 「刀舞」開戰啟用：打攻擊牌 +1 臨時力量，連打 3 攻擊 +1 永久力量與 +10% 傷（上限 +50%）");
         if (s.Collectibles.HasSurvivorContractScaling)
         {
             string capTag = s.SurvivorContractEnergyActive ? " ★已滿層（每回合 +1 能量）" : "";
             sb.AppendLine($"• 生還者合約累攻：+{s.SurvivorContractCurrentBonus * 100m:0.#}%／35%（普{s.NormalCombatWins}/菁{s.EliteCombatWins}/王{s.BossCombatWins}）{capTag}");
         }
+        if (s.Collectibles.EliteBossDamageBonusFraction > 0m) sb.AppendLine($"• 「討魔義旗」菁英／首領增傷：+{s.Collectibles.EliteBossDamageBonusFraction * 100m:0.#}%（首回 +{s.Collectibles.EliteBossFirstTurnEnergy} 能）");
+        if (s.Collectibles.NonAttackDamageBonusFraction > 0m) sb.AppendLine($"• 「法術殺手」非攻擊增傷：+{s.Collectibles.NonAttackDamageBonusFraction * 100m:0.#}%（每回合第 2 技能全體 {s.Collectibles.SecondSkillAoeDamage} 傷）");
+        if (s.Collectibles.AvengerHitGainStrength > 0) sb.AppendLine($"• 「復仇者」受擊轉力：破甲受擊 +{s.Collectibles.AvengerHitGainStrength} 永久力（每回合上限 2 次）");
+        if (s.Collectibles.ExhaustRandomDamage > 0) sb.AppendLine($"• 「苦痛的快樂」消耗聯動：每消耗 1 張牌 +{s.Collectibles.ExhaustGrantBlock} 甲並對隨機敵人 {s.Collectibles.ExhaustRandomDamage} 傷");
         if (s.BishopResearchCurrentBonus > 0m) sb.AppendLine($"• 主教的研究目前增幅：+{s.BishopResearchCurrentBonus * 100m:0.#}%（攻防雙加）");
         if (s.ToyCurrentStrengthDex > 0) sb.AppendLine($"• 投幣玩具開戰雙屬性：+{s.ToyCurrentStrengthDex} 力 / +{s.ToyCurrentStrengthDex} 敏");
         if (s.KingCrownCurrentStrengthDex > 0) sb.AppendLine($"• 諸王的冠冕開戰雙屬性：+{s.KingCrownCurrentStrengthDex} 力 / +{s.KingCrownCurrentStrengthDex} 敏");
@@ -469,6 +474,14 @@ public static class PlayerStatsOverlay
         sb.AppendLine($"• 開戰護甲／覆甲：+{s.CombatStartBlockTotal} 甲" + (s.CombatStartPlating > 0 ? $" ｜ +{s.CombatStartPlating} 層覆甲" : ""));
         sb.AppendLine($"• 開戰敏捷／人工製品：{FmtSigned(s.CombatStartDexterity)} 敏捷 ｜ +{s.CombatStartArtifact} 人工製品" + (s.CombatStartThorns > 0 ? $" ｜ +{s.CombatStartThorns} 荊棘" : ""));
         if (s.TurnStartBlockTotal > 0) sb.AppendLine($"• 每回合開局自動護甲：+{s.TurnStartBlockTotal} 甲");
+        if (s.Collectibles.CombatStartBlockPer100Gold > 0)
+        {
+            int goldBlk = s.CurrentGold >= 100 ? (s.CurrentGold / 100) * s.Collectibles.CombatStartBlockPer100Gold : 0;
+            if (s.Collectibles.CombatStartBlockPer100GoldCap > 0) goldBlk = Math.Min(s.Collectibles.CombatStartBlockPer100GoldCap, goldBlk);
+            sb.AppendLine($"• 赤金的遠征目前開戰護甲：+{goldBlk} 甲（依 {s.CurrentGold}G）");
+        }
+        if (s.Collectibles.Every3SkillsBlock > 0) sb.AppendLine($"• 斷杖·織法者（每 3 技能）：+{s.Collectibles.Every3SkillsBlock} 甲並抽 {s.Collectibles.Every3SkillsDraw} 張牌");
+        if (s.Collectibles.FirstTwoPowersArtifact > 0) sb.AppendLine($"• 「聖城之擁」（前 2 能力）：+{s.Collectibles.FirstTwoPowersArtifact} 人工製品與 +{s.Collectibles.FirstTwoPowersBlock} 甲");
         if (s.Collectibles.FirstBlockPerTurnBonus > 0) sb.AppendLine($"• 每回合首盾加碼：+{s.Collectibles.FirstBlockPerTurnBonus} 甲");
         if (s.Collectibles.AttackPlayGrantBlock > 0) sb.AppendLine($"• 漆黑舞鞋（出攻擊牌）：每張 +{s.Collectibles.AttackPlayGrantBlock} 甲");
         sb.AppendLine($"• 治療倍率：{FmtPct(s.TotalHealMultiplier)}（營火合計 {FmtPct(s.TotalRestSiteHealMultiplier)}）");

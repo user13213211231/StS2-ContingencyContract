@@ -164,6 +164,8 @@ internal static class TacticalAssetLoader
             BladeDancePower => LoadCollectibleTexture("blade_dance"),
             MechaLockdownPower => LoadTexture("power_mecha_overload.png"),
             MechaOverloadPower => LoadTexture("power_mecha_overload.png"),
+            FireRotationPower => LoadTexture("power_fire_rotation.png"),
+            SharedLogisticsPower => LoadTexture("power_shared_logistics.png"),
             _ => null
         };
 
@@ -877,12 +879,18 @@ public sealed class MilitaryTrainingPower : ModPowerTemplate
 
 /// <summary>
 /// 自訂狀態 8B（終極協議・單一核心敵人）：自在・破桎而出（Amount = 單人基礎護甲 40）
-/// • 第 2 回合起獲得 40 × 玩家人數 點持久護甲（回合結束時護甲不再消失）。
-/// • 護甲未被擊破時，敵方每回合結束獲得 +3 力量。
-/// • 護甲被擊破後進入 1 回合冷卻，隔一回合再次獲得 40 × 玩家人數 點護甲！
+/// <summary>
+/// 自訂狀態 8B（終極協議・自在）：破桎而出（Amount = 基礎持久護甲係數，預設 20 × 玩家人數）
+/// • 第 2 回合起獲得 20 × 玩家人數 點持久護甲（回合結束時護甲不再消失）。
+/// • 護甲未被擊破時，敵方每回合結束獲得 +1 力量。
+/// • 護甲被擊破後進入 1 回合冷卻，隔一回合再次獲得 20 × 玩家人數 點護甲！
+/// • 當場上有其他存活敵方友軍時，頭頂附加護甲意圖並於敵方回合為所有存活友軍提供 15 × 玩家人數 點護甲！
 /// </summary>
 public sealed class ApexZizaiPower : ModPowerTemplate
 {
+    public const int UnbrokenStrengthGain = 1;
+    public const int AllyShieldPerPlayer = 15;
+
     private bool _shieldActive;
     private int _nextShieldRound = 2;
 
@@ -891,6 +899,12 @@ public sealed class ApexZizaiPower : ModPowerTemplate
 
     private int PreviewShieldAmount =>
         Amount * Math.Max(1, Owner?.CombatState?.PlayerCreatures.Count ?? 1);
+
+    private int PreviewAllyShieldAmount =>
+        AllyShieldPerPlayer * Math.Max(1, Owner?.CombatState?.PlayerCreatures.Count ?? 1);
+
+    public static bool HasLivingEnemyAllies(Creature? owner) =>
+        owner?.CombatState?.Enemies.Any(e => e.IsAlive && e != owner) == true;
 
     public override LocString Title =>
         new(I18NLocTableBridge.GetTableId(Entry.ModId), "APEX_ZIZAI.title");
@@ -901,6 +915,8 @@ public sealed class ApexZizaiPower : ModPowerTemplate
         {
             var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "APEX_ZIZAI.description");
             loc.Add("BlockAmount", PreviewShieldAmount);
+            loc.Add("AllyBlockAmount", PreviewAllyShieldAmount);
+            loc.Add("StrengthGain", UnbrokenStrengthGain);
             loc.Add("NextRound", _nextShieldRound);
             return loc;
         }
@@ -941,7 +957,23 @@ public sealed class ApexZizaiPower : ModPowerTemplate
 
         if (_shieldActive && Owner.Block > 0)
         {
-            await PowerCmd.Apply<StrengthPower>(choiceContext, Owner, 3, Owner, null);
+            await PowerCmd.Apply<StrengthPower>(choiceContext, Owner, UnbrokenStrengthGain, Owner, null);
+        }
+
+        ICombatState? combatState = Owner.CombatState;
+        if (combatState != null)
+        {
+            List<Creature> allies = combatState.Enemies.Where(e => e.IsAlive && e != Owner).ToList();
+            if (allies.Count > 0)
+            {
+                int playerCount = Math.Max(1, combatState.PlayerCreatures.Count);
+                decimal allyShield = AllyShieldPerPlayer * playerCount;
+                foreach (Creature ally in allies)
+                {
+                    await CreatureCmd.GainBlock(ally, allyShield, ValueProp.Unpowered, null, fast: true);
+                }
+                Flash();
+            }
         }
     }
 
@@ -1518,11 +1550,13 @@ public sealed class NervousImpairmentPower : ModPowerTemplate
 
         int burstDamage = 8;
         int burstWeak = 0;
+        int burstFrail = 0;
         IRunState? runState = Owner.CombatState?.RunState;
         if (runState != null && Entry.TryGetContractState(runState, out ContractRunState? contracts) && contracts != null)
         {
             if (contracts.NervousImpairmentBurstDamage > 0) burstDamage = contracts.NervousImpairmentBurstDamage;
             burstWeak = contracts.NervousImpairmentBurstWeak;
+            burstFrail = contracts.NervousImpairmentBurstFrail;
         }
 
         _bursting = true;
@@ -1541,6 +1575,11 @@ public sealed class NervousImpairmentPower : ModPowerTemplate
                 if (burstWeak > 0)
                 {
                     await PowerCmd.Apply<WeakPower>(choiceContext, Owner, burstWeak, null, null);
+                }
+
+                if (burstFrail > 0)
+                {
+                    await PowerCmd.Apply<FrailPower>(choiceContext, Owner, burstFrail, null, null);
                 }
 
                 // 施加【神經震盪】：本／下個玩家回合內最多只能打出 1 張攻擊牌（原版暈眩削弱版）
@@ -2087,18 +2126,33 @@ public sealed class BattlefieldGhostPower : ModPowerTemplate
 /// <summary>
 /// 自訂狀態 21（終極協議 Lv.3・霜星・單一核心敵人）：永凍寒潮（Amount = 單人基礎冰甲 10）
 /// • 每逢偶數回合（第 2、4、6…回合）玩家回合開始時獲得 10 × 玩家人數 點冰甲。
+/// • 偶數回合（第 2、4、6…回合）獲得「前一回合玩家對敵方造成總傷害的 20%」冰甲（保底至少 10 × 玩家人數）。
 /// • 冰甲被擊破時，給予全體玩家 1 層【寒冷】；此敵人造成未被格擋（破甲）傷害時，亦給予受擊玩家 1 層【寒冷】。
 /// • 【寒冷】永續使傷害降低 10%／層；疊滿 5 層立刻轉化為【凍結】（本回合傷害 -50% 且只能打出技能牌）！
 /// </summary>
 public sealed class FrostNovaPower : ModPowerTemplate
 {
+    public const decimal PreviousTurnDamageRatio = 0.20m;
+
     private bool _iceShieldActiveThisRound;
+    private int _currentRoundPlayerDamage;
+    private int _previousRoundPlayerDamage;
 
     public override PowerType Type => PowerType.Buff;
     public override PowerStackType StackType => PowerStackType.Counter;
 
+    public static int CalculateIceBlock(int baseMinPerPlayer, int playerCount, int prevTurnDamage)
+    {
+        int minFloor = Math.Max(1, baseMinPerPlayer) * Math.Max(1, playerCount);
+        int fromDamage = (int)DifficultyMath.RoundAwayFromZero(Math.Max(0, prevTurnDamage) * PreviousTurnDamageRatio);
+        return Math.Max(minFloor, fromDamage);
+    }
+
     private int PreviewScaledBlock =>
-        Amount * Math.Max(1, Owner?.CombatState?.PlayerCreatures.Count ?? 1);
+        CalculateIceBlock(
+            Math.Max(1, Amount),
+            Math.Max(1, Owner?.CombatState?.PlayerCreatures.Count ?? 1),
+            Math.Max(_previousRoundPlayerDamage, _currentRoundPlayerDamage));
 
     public override LocString Title =>
         new(I18NLocTableBridge.GetTableId(Entry.ModId), "FROST_NOVA.title");
@@ -2109,6 +2163,8 @@ public sealed class FrostNovaPower : ModPowerTemplate
         {
             var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "FROST_NOVA.description");
             loc.Add("BlockAmount", PreviewScaledBlock);
+            loc.Add("MinBlock", Math.Max(1, Amount) * Math.Max(1, Owner?.CombatState?.PlayerCreatures.Count ?? 1));
+            loc.Add("TrackedDamage", _currentRoundPlayerDamage);
             return loc;
         }
     }
@@ -2136,12 +2192,19 @@ public sealed class FrostNovaPower : ModPowerTemplate
     {
         if (side != CombatSide.Player || Owner == null || !Owner.IsAlive || Amount <= 0) return;
 
+        if (combatState.RoundNumber >= 2)
+        {
+            _previousRoundPlayerDamage = _currentRoundPlayerDamage;
+            _currentRoundPlayerDamage = 0;
+        }
+
         if (combatState.RoundNumber % 2 == 0)
         {
             int playerCount = Math.Max(1, combatState.PlayerCreatures.Count);
-            decimal iceBlock = Amount * playerCount;
+            decimal iceBlock = CalculateIceBlock(Amount, playerCount, _previousRoundPlayerDamage);
             await CreatureCmd.GainBlock(Owner, iceBlock, ValueProp.Unpowered, null, fast: true);
             _iceShieldActiveThisRound = true;
+            Flash();
         }
         else
         {
@@ -2173,6 +2236,12 @@ public sealed class FrostNovaPower : ModPowerTemplate
         CardModel? cardSource)
     {
         if (Owner == null) return;
+
+        // 統計玩家本回合對所有敵方造成的總傷害（供下一偶數回合換算 20% 冰甲）
+        if (target != null && target.Side == CombatSide.Enemy && dealer != null && dealer.Side == CombatSide.Player && result.TotalDamage > 0)
+        {
+            _currentRoundPlayerDamage += result.TotalDamage;
+        }
 
         // 保底偵測冰甲歸零
         if (target == Owner && _iceShieldActiveThisRound && Owner.Block <= 0)
@@ -2288,17 +2357,36 @@ public sealed class FrozenPower : ModPowerTemplate
 }
 
 /// <summary>
-/// 自訂狀態 24（終極協議 Lv.3・PRTS 苦難搖籃）：愛國者・行軍姿態（Amount = 當前減傷百分比，初始 75%）
-/// • 行軍姿態：初始擁有 75% 全傷害減免；每次受擊減免 -15%（最低 0%），每回合開始自動回升 +15%（最高 75%）。
-/// • 毀滅姿態：當生命值低於 50% 時立刻永久解除減傷，立刻獲得 +4 力量且攻擊傷害額外 +25%！
+/// 自訂狀態 24（終極協議 Lv.3・PRTS 苦難搖籃）：愛國者・行軍姿態（Amount = 當前減傷百分比，初始 100%）
+/// • 行軍姿態：開場擁有 100% 全傷害減免；每次受擊減免降低（1 人 -15%｜2 人 -12%｜3 人 -10%｜4 人+ -8%，最低 0%），每回合開始若低於 50% 則自動回升至 50%。
+/// • 毀滅姿態：當生命值低於 30% 時立刻回復 20% 最大生命、永久解除減傷並改為受到傷害 +20%，同時全體敵方永久 +4 力量且自身攻擊傷害額外 +30%！
 /// </summary>
 public sealed class PatriotMarchPower : ModPowerTemplate
 {
+    public const int InitialReductionPercent = 100;
+    public const int TurnRestoreFloorPercent = 50;
+    public const int RuinHpThresholdPercent = 30;
+    public const decimal RuinHealFraction = 0.20m;
+    public const decimal RuinDamageTakenMultiplier = 1.20m;
+    public const decimal RuinAttackMultiplier = 1.30m;
+    public const int RuinTeamStrengthGain = 4;
+
     private bool _ruinPhase;
 
     public override PowerType Type => PowerType.Buff;
     public override PowerStackType StackType => PowerStackType.Counter;
     public override bool AllowNegative => false;
+
+    public static int GetHitReductionStep(int playerCount) => Math.Max(1, playerCount) switch
+    {
+        1 => 15,
+        2 => 12,
+        3 => 10,
+        _ => 8
+    };
+
+    public static int GetNextTurnReduction(int currentPercent) =>
+        currentPercent < TurnRestoreFloorPercent ? TurnRestoreFloorPercent : currentPercent;
 
     public override LocString Title =>
         new(I18NLocTableBridge.GetTableId(Entry.ModId), "PATRIOT_MARCH.title");
@@ -2307,9 +2395,12 @@ public sealed class PatriotMarchPower : ModPowerTemplate
     {
         get
         {
+            int players = Math.Max(1, Owner?.CombatState?.PlayerCreatures.Count ?? 1);
+            int step = GetHitReductionStep(players);
             var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "PATRIOT_MARCH.description");
             loc.Add("Amount", _ruinPhase ? 0 : Amount);
-            loc.Add("Phase", _ruinPhase ? "毀滅姿態（+25% 攻擊）" : $"行軍姿態（減傷 {Amount}%）");
+            loc.Add("HitStep", step);
+            loc.Add("Phase", _ruinPhase ? "毀滅姿態（易傷 +20%｜攻擊 +30%）" : $"行軍姿態（減傷 {Amount}%｜受擊 -{step}%）");
             return loc;
         }
     }
@@ -2326,12 +2417,17 @@ public sealed class PatriotMarchPower : ModPowerTemplate
 
         if (!_ruinPhase && target == Owner && Amount > 0 && amount > 0m)
         {
-            return Math.Max(0.25m, 1m - (Amount / 100m));
+            return Math.Max(0m, 1m - (Amount / 100m));
+        }
+
+        if (_ruinPhase && target == Owner && amount > 0m)
+        {
+            return RuinDamageTakenMultiplier;
         }
 
         if (_ruinPhase && dealer == Owner && props.HasFlag(ValueProp.Move) && !props.HasFlag(ValueProp.Unblockable))
         {
-            return 1.25m;
+            return RuinAttackMultiplier;
         }
 
         return 1m;
@@ -2350,21 +2446,31 @@ public sealed class PatriotMarchPower : ModPowerTemplate
             return;
         }
 
-        if (Owner.MaxHp > 0 && Owner.CurrentHp * 2 < Owner.MaxHp)
+        if (Owner.MaxHp > 0 && Owner.CurrentHp * 100 < Owner.MaxHp * RuinHpThresholdPercent)
         {
             _ruinPhase = true;
-            SetAmount(25, silent: true);
+            SetAmount(30, silent: true);
             InvokeDisplayAmountChanged();
             Flash();
-            await PowerCmd.Apply<StrengthPower>(choiceContext, Owner, 4, Owner, null);
+
+            decimal healAmount = Math.Max(1m, DifficultyMath.RoundAwayFromZero(Owner.MaxHp * RuinHealFraction));
+            await CreatureCmd.Heal(Owner, healAmount);
+
+            List<Creature> livingEnemies = Owner.CombatState?.Enemies.Where(e => e.IsAlive).ToList() ?? [Owner];
+            await PowerCmd.Apply<StrengthPower>(choiceContext, livingEnemies, RuinTeamStrengthGain, Owner, null);
             return;
         }
 
-        if (result.TotalDamage > 0 || props.HasFlag(ValueProp.Move))
+        if (result.TotalDamage > 0 || props.HasFlag(ValueProp.Move) || dealer?.Side == CombatSide.Player)
         {
-            int next = Math.Max(0, Amount - 15);
-            SetAmount(next, silent: true);
-            InvokeDisplayAmountChanged();
+            int players = Math.Max(1, Owner.CombatState?.PlayerCreatures.Count ?? 1);
+            int step = GetHitReductionStep(players);
+            int next = Math.Max(0, Amount - step);
+            if (next != Amount)
+            {
+                SetAmount(next, silent: true);
+                InvokeDisplayAmountChanged();
+            }
         }
     }
 
@@ -2375,7 +2481,7 @@ public sealed class PatriotMarchPower : ModPowerTemplate
     {
         if (side == CombatSide.Player && !_ruinPhase && Owner != null && Owner.IsAlive)
         {
-            int restored = Math.Min(75, Amount + 15);
+            int restored = GetNextTurnReduction(Amount);
             if (restored != Amount)
             {
                 SetAmount(restored, silent: true);
@@ -2623,14 +2729,22 @@ public sealed class VolatileSlugPower : ModPowerTemplate
 
 /// <summary>
 /// 自訂狀態 28（集成戰略藏品「刀舞」專屬狀態）：
+/// <summary>
+/// 自訂狀態 28（集成戰略藏品「刀舞」）：
 /// 每回合每打出 1 張攻擊牌獲得 +1 臨時力量（回合結束時解除）；
-/// 每連續打出 3 張攻擊牌獲得 +1 永久力量（打出非攻擊牌時重置連續計數）。
+/// 每連續打出 3 張攻擊牌獲得 +1 永久力量並額外 +10% 傷害（上限 +50%，打出非攻擊牌時重置連續計數）。
 /// 顯示數值 Amount = 當前連續攻擊進度（0～2）。
 /// </summary>
 public sealed class BladeDancePower : ModPowerTemplate
 {
+    public const int DamageBonusPerTriggerPercent = 10;
+    public const int MaxDamageBonusPercent = 50;
+
     private int _consecutiveAttacks;
     private int _tempStrengthThisTurn;
+    private int _bonusDamagePercent;
+
+    public int BonusDamagePercent => _bonusDamagePercent;
 
     public override PowerType Type => PowerType.Buff;
     public override PowerStackType StackType => PowerStackType.Counter;
@@ -2646,6 +2760,7 @@ public sealed class BladeDancePower : ModPowerTemplate
             var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "BLADE_DANCE.description");
             loc.Add("Amount", _consecutiveAttacks);
             loc.Add("TempStr", _tempStrengthThisTurn);
+            loc.Add("DmgBonus", _bonusDamagePercent);
             return loc;
         }
     }
@@ -2654,14 +2769,31 @@ public sealed class BladeDancePower : ModPowerTemplate
     {
         _consecutiveAttacks = 0;
         _tempStrengthThisTurn = 0;
+        _bonusDamagePercent = 0;
         SetAmount(0, silent: true);
         InvokeDisplayAmountChanged();
+    }
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (dealer == Owner && Owner != null && target?.Side == CombatSide.Enemy && _bonusDamagePercent > 0 && amount > 0m)
+        {
+            return 1m + (_bonusDamagePercent / 100m);
+        }
+
+        return 1m;
     }
 
     public override async Task AfterCardPlayed(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
         CardModel? card = cardPlay?.Card;
-        if (Owner == null || !Owner.IsAlive || card?.Owner?.Creature != Owner)
+        if (Owner == null || !Owner.IsAlive || card == null || !card.IsMutable || card.Owner?.Creature != Owner)
         {
             return;
         }
@@ -2675,6 +2807,7 @@ public sealed class BladeDancePower : ModPowerTemplate
             if (gainedPermanent)
             {
                 _consecutiveAttacks = 0;
+                _bonusDamagePercent = Math.Min(MaxDamageBonusPercent, _bonusDamagePercent + DamageBonusPerTriggerPercent);
                 Flash();
             }
 
@@ -2790,7 +2923,7 @@ internal static class MechaLockdownCardTracker
 public sealed class MechaLockdownPower : ModPowerTemplate
 {
     public const int DefaultTurnCap = 2;
-    public int LockPercent { get; set; } = 40;
+    public int LockPercent { get; set; } = 20;
 
     public override PowerType Type => PowerType.Debuff;
     public override PowerStackType StackType => PowerStackType.Counter;
@@ -3260,5 +3393,307 @@ internal static class AttackIntentDescriptionSyncPatch
         }
 
         __result.Add("Repeat", __instance.Repeats + bonusHits);
+    }
+}
+
+/// <summary>
+/// 自在：破桎而出 — 當持有者場上存在其他存活敵方友軍時，在怪物頭頂意圖列額外附加原生護甲意圖（DefendIntent），
+/// 提示玩家本回合會為全體存活友軍施加 15 × 玩家人數 護甲，且完全不干擾怪物原有行動狀態機。
+/// </summary>
+[HarmonyPatch(typeof(NCreature), nameof(NCreature.UpdateIntent))]
+internal static class ApexZizaiAllyDefendIntentPatch
+{
+    private static readonly DefendIntent SharedAllyDefendIntent = new();
+
+    private static void Postfix(NCreature __instance, IEnumerable<Creature> targets)
+    {
+        if (!GodotObject.IsInstanceValid(__instance) ||
+            __instance.Entity == null ||
+            !__instance.Entity.IsAlive ||
+            __instance.Entity.Monster == null ||
+            __instance.IntentContainer == null)
+        {
+            return;
+        }
+
+        if (__instance.Entity.GetPower<ApexZizaiPower>() == null ||
+            !ApexZizaiPower.HasLivingEnemyAllies(__instance.Entity))
+        {
+            return;
+        }
+
+        IReadOnlyList<AbstractIntent>? intents = __instance.Entity.Monster.NextMove?.Intents;
+        if (intents != null && intents.Any(i => i is DefendIntent))
+        {
+            return;
+        }
+
+        try
+        {
+            float phase = (float)__instance.GetHashCode() * 0.01f + (__instance.IntentContainer.GetChildCount() * 0.3f);
+            NIntent extraIntent = NIntent.Create(phase);
+            __instance.IntentContainer.AddChild(extraIntent);
+            extraIntent.UpdateIntent(SharedAllyDefendIntent, targets, __instance.Entity);
+        }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] ApexZizai ally defend intent overlay failed: {ex.Message}");
+        }
+    }
+}
+
+/// <summary>
+/// 自訂狀態 31（多人專屬・協同：火力輪換）：Amount = 1 表示本回合「主攻手」，0 表示「支援位」。
+/// 主攻手攻擊傷害提升（絕境模式下屏蔽正面增傷），其餘支援位攻擊傷害降低，每回合輪換！
+/// </summary>
+public sealed class FireRotationPower : ModPowerTemplate
+{
+    public override PowerType Type => Amount > 0 ? PowerType.Buff : PowerType.Debuff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+    public override bool AllowNegative => false;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "FIRE_ROTATION.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            decimal bonus = 0.25m;
+            decimal penalty = 0.30m;
+            bool abyss = false;
+            IRunState? rs = Owner?.CombatState?.RunState;
+            if (rs != null && Entry.TryGetContractState(rs, out ContractRunState? contracts) && contracts != null)
+            {
+                bonus = contracts.FireRotationPrimaryBonus;
+                penalty = contracts.FireRotationSupportPenalty;
+                abyss = contracts.AbyssModeActive;
+            }
+
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "FIRE_ROTATION.description");
+            loc.Add("Role", Amount > 0
+                ? (abyss ? "主攻手（絕境模式無增傷，維持 100% 輸出）" : $"主攻手（攻擊 +{(int)(bonus * 100m)}%）")
+                : $"支援位（攻擊 -{(int)(penalty * 100m)}%）");
+            return loc;
+        }
+    }
+
+    public void SetPrimaryRole(bool isPrimary)
+    {
+        SetAmount(isPrimary ? 1 : 0, silent: true);
+        InvokeDisplayAmountChanged();
+    }
+
+    public override decimal ModifyDamageMultiplicative(
+        Creature? target,
+        decimal amount,
+        ValueProp props,
+        Creature? dealer,
+        CardModel? cardSource,
+        CardPlay? cardPlay)
+    {
+        if (dealer != Owner || Owner == null || target?.Side != CombatSide.Enemy || amount <= 0m)
+        {
+            return 1m;
+        }
+
+        if (!props.HasFlag(ValueProp.Move) || props.HasFlag(ValueProp.Unblockable))
+        {
+            return 1m;
+        }
+
+        IRunState? rs = Owner.CombatState?.RunState;
+        if (rs == null || !Entry.TryGetContractState(rs, out ContractRunState? contracts) || contracts == null)
+        {
+            return 1m;
+        }
+
+        if (Amount > 0)
+        {
+            return contracts.AbyssModeActive ? 1m : 1m + contracts.FireRotationPrimaryBonus;
+        }
+
+        return Math.Max(0.20m, 1m - contracts.FireRotationSupportPenalty);
+    }
+}
+
+/// <summary>
+/// 自訂狀態 32（多人專屬・協同：資源統籌）：Amount = 本回合剩餘可出牌張數（6 或 5 張）。
+/// 打滿上限後禁止再出牌，並立刻觸發接力補給：其餘存活隊友各回 +1 能量並抽 1 張牌（絕境模式關閉正收益）。
+/// </summary>
+public sealed class SharedLogisticsPower : ModPowerTemplate
+{
+    public int TurnCardCap { get; set; } = 6;
+    private bool _relayedThisTurn;
+
+    public override PowerType Type => PowerType.Debuff;
+    public override PowerStackType StackType => PowerStackType.Counter;
+    public override bool AllowNegative => false;
+
+    public override LocString Title =>
+        new(I18NLocTableBridge.GetTableId(Entry.ModId), "SHARED_LOGISTICS.title");
+
+    public override LocString Description
+    {
+        get
+        {
+            var loc = new LocString(I18NLocTableBridge.GetTableId(Entry.ModId), "SHARED_LOGISTICS.description");
+            loc.Add("Amount", Math.Max(0, Amount));
+            loc.Add("Cap", TurnCardCap);
+            return loc;
+        }
+    }
+
+    public override Task AfterSideTurnStart(
+        CombatSide side,
+        IReadOnlyList<Creature> participants,
+        ICombatState combatState)
+    {
+        if (side == CombatSide.Player && Owner != null && Owner.IsAlive)
+        {
+            _relayedThisTurn = false;
+            SetAmount(TurnCardCap, silent: true);
+            InvokeDisplayAmountChanged();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public override bool ShouldPlay(CardModel card, AutoPlayType autoPlayType)
+    {
+        if (Owner?.Player == null || card == null || !card.IsMutable || card.Owner != Owner.Player)
+        {
+            return true;
+        }
+
+        return Amount > 0;
+    }
+
+    public override async Task AfterCardPlayed(PlayerChoiceContext choiceContext, CardPlay cardPlay)
+    {
+        CardModel? card = cardPlay?.Card;
+        if (Owner?.Player == null || card == null || !card.IsMutable || card.Owner != Owner.Player)
+        {
+            return;
+        }
+
+        int next = Math.Max(0, Amount - 1);
+        SetAmount(next, silent: true);
+        InvokeDisplayAmountChanged();
+
+        if (next == 0 && !_relayedThisTurn)
+        {
+            _relayedThisTurn = true;
+            ICombatState? cs = Owner.CombatState;
+            IRunState? rs = cs?.RunState;
+            if (cs == null || rs == null || CustomPowerHelpers.IsAbyssModeActive(rs))
+            {
+                return;
+            }
+
+            Flash();
+            List<Player> teammates = cs.Players
+                .Where(p => p != Owner.Player && p.Creature.IsAlive)
+                .OrderBy(p => p.NetId)
+                .ToList();
+            foreach (Player mate in teammates)
+            {
+                await PlayerCmd.GainEnergy(1m, mate);
+                await CardPileCmd.Draw(choiceContext, 1m, mate);
+            }
+        }
+    }
+}
+
+/// <summary>
+/// 多人專屬・協同：通訊干擾 — 隊友主動結束回合時，令其餘尚未結束回合的存活隊友立刻抽 1 張牌（Lv.2 外加全隊 +6 護甲）。
+/// </summary>
+[HarmonyPatch(typeof(CombatManager), nameof(CombatManager.SetReadyToEndTurn))]
+internal static class CommsJamRelayPatch
+{
+    private static readonly HashSet<ulong> TriggeredThisTurn = [];
+    private static int _trackedRound = -1;
+
+    public static void Reset()
+    {
+        TriggeredThisTurn.Clear();
+        _trackedRound = -1;
+    }
+
+    private static void Postfix(CombatManager __instance, Player player)
+    {
+        if (player == null || !player.Creature.IsAlive) return;
+        ICombatState? cs = player.Creature.CombatState;
+        IRunState? rs = cs?.RunState;
+        if (cs == null || rs == null || cs.Players.Count < 2) return;
+
+        if (!Entry.TryGetContractState(rs, out ContractRunState? contracts) ||
+            contracts == null ||
+            contracts.AbyssModeActive ||
+            contracts.CommsJamRelayDraw <= 0)
+        {
+            return;
+        }
+
+        if (_trackedRound != cs.RoundNumber)
+        {
+            _trackedRound = cs.RoundNumber;
+            TriggeredThisTurn.Clear();
+        }
+
+        if (!TriggeredThisTurn.Add(player.NetId))
+        {
+            return;
+        }
+
+        List<Player> waitingTeammates = cs.Players
+            .Where(p => p != player && p.Creature.IsAlive && !__instance.IsPlayerReadyToEndTurn(p))
+            .OrderBy(p => p.NetId)
+            .ToList();
+
+        if (waitingTeammates.Count == 0)
+        {
+            return;
+        }
+
+        int drawCount = contracts.CommsJamRelayDraw;
+        int bonusBlock = contracts.CommsJamRelayBlock;
+        List<Creature> livingAllies = cs.PlayerCreatures.Where(c => c.IsAlive && !c.IsPet).ToList();
+
+        _ = ExecuteRelayAsync(waitingTeammates, livingAllies, drawCount, bonusBlock);
+    }
+
+    private static async Task ExecuteRelayAsync(
+        List<Player> waitingTeammates,
+        List<Creature> livingAllies,
+        int drawCount,
+        int bonusBlock)
+    {
+        try
+        {
+            var ctx = new BlockingPlayerChoiceContext();
+            foreach (Player mate in waitingTeammates)
+            {
+                if (mate.Creature.IsAlive)
+                {
+                    await CardPileCmd.Draw(ctx, drawCount, mate);
+                }
+            }
+
+            if (bonusBlock > 0)
+            {
+                foreach (Creature ally in livingAllies)
+                {
+                    if (ally.IsAlive)
+                    {
+                        await CreatureCmd.GainBlock(ally, bonusBlock, ValueProp.Unpowered, null, fast: true);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] CommsJamRelay failed: {ex.Message}");
+        }
     }
 }

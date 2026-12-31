@@ -14,6 +14,7 @@ public sealed class DifficultyRunConfig
 
     public const int MinBonusBp = 0;           // +0.0%
     public const int MaxBonusBp = 100000;      // +1000.0%
+    public const int AbyssMinBonusBp = 2000;   // 絕境協議強制最低基礎增幅：+20.0%（第 2 幕 120% / 第 3 幕 150%）
 
     public const int MinAttackCapBp = 10000;   // 100.0%（0 代表不設上限）
     public const int MaxAttackCapBp = 1000000; // 10000.0%
@@ -101,6 +102,12 @@ public sealed class DifficultyRunConfig
         HpBonusBp = ClampBonusBp(HpBonusBp);
         AttackBonusBp = ClampBonusBp(AttackBonusBp);
         BlockBonusBp = ClampBonusBp(BlockBonusBp);
+        if (AbyssModeEnabled)
+        {
+            HpBonusBp = Math.Max(AbyssMinBonusBp, HpBonusBp);
+            AttackBonusBp = Math.Max(AbyssMinBonusBp, AttackBonusBp);
+            BlockBonusBp = Math.Max(AbyssMinBonusBp, BlockBonusBp);
+        }
         AttackMaxMultiplierBp = ClampAttackCapBp(AttackMaxMultiplierBp);
         AttackMaxSingleHitDamage = ClampSingleHitCap(AttackMaxSingleHitDamage);
         ContractIntervalFloors = ClampContractInterval(ContractIntervalFloors);
@@ -192,12 +199,23 @@ public sealed class DifficultyDefaults
     public int ContractIntervalFloors { get; set; } = DifficultyRunConfig.DefaultContractIntervalFloors;
     public List<string> EnabledSupportIds { get; set; } = [];
     public bool AbyssModeEnabled { get; set; }
+    /// <summary>局內戰術 HUD 貼邊方向（true = 右側貼邊，false = 左側貼邊）。</summary>
+    public bool HudDockRight { get; set; } = true;
+    /// <summary>局內戰術 HUD 三段式展開狀態（0 = 側邊極簡耳標，1 = 精簡摘要抽屜，2 = 完整戰術面板）。</summary>
+    public int HudExpandStage { get; set; } = 1;
 
     public void Normalize()
     {
         HpBonusBp = DifficultyRunConfig.ClampBonusBp(HpBonusBp);
         AttackBonusBp = DifficultyRunConfig.ClampBonusBp(AttackBonusBp);
         BlockBonusBp = DifficultyRunConfig.ClampBonusBp(BlockBonusBp);
+        if (AbyssModeEnabled)
+        {
+            HpBonusBp = Math.Max(DifficultyRunConfig.AbyssMinBonusBp, HpBonusBp);
+            AttackBonusBp = Math.Max(DifficultyRunConfig.AbyssMinBonusBp, AttackBonusBp);
+            BlockBonusBp = Math.Max(DifficultyRunConfig.AbyssMinBonusBp, BlockBonusBp);
+        }
+        HudExpandStage = Math.Clamp(HudExpandStage, 0, 2);
         AttackMaxMultiplierBp = DifficultyRunConfig.ClampAttackCapBp(AttackMaxMultiplierBp);
         AttackMaxSingleHitDamage = DifficultyRunConfig.ClampSingleHitCap(AttackMaxSingleHitDamage);
         ContractIntervalFloors = DifficultyRunConfig.ClampContractInterval(ContractIntervalFloors);

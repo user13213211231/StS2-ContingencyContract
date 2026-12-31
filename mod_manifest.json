@@ -2,8 +2,8 @@
   "id": "ActDifficultyScaler",
   "name": "危機合約：尖塔行動 (Contingency Contract: Spire)",
   "author": "water",
-  "version": "0.15.1",
-  "description": "黑金／紅黑戰術風《危機合約：尖塔行動》模組（Contingency Contract: Spire）：結合章節動態難度縮放、63 個危機合約詞條家族（125 階・含終極協議）、36 件集成戰略遺物藏品、🔥 絕境協議模式（A10＋關底第 3 隻隨機 Boss 與終極協議雙輪盤）、玩家戰術總數值面板與多人同屏投票。非營利同人致敬作品（靈感源自《明日方舟》）。",
+  "version": "0.16.0",
+  "description": "黑金／紅黑戰術風《危機合約：尖塔行動》模組（Contingency Contract: Spire）：結合章節動態難度縮放、68 個危機合約詞條家族（135 階・含 12 終極協議與 8 多人專屬）、44 件集成戰略遺物藏品、🔥 絕境協議模式（A10＋基礎 ≥+20%＋關底第 3 幕 Boss 雙輪盤）、左右貼邊三段式戰術 HUD、EX 評級系統與多人同屏投票。非營利同人致敬作品（靈感源自《明日方舟》）。",
   "has_pck": false,
   "has_dll": true,
   "dependencies": [

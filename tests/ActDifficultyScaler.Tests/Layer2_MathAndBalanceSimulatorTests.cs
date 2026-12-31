@@ -126,11 +126,11 @@ public sealed class Layer2_MathAndBalanceSimulatorTests
             Assert.True(scaledBossHp >= 450 && scaledBossHp < 100000);
         }
 
-        // 驗證極端結算不溢位且可達最高評級 SSS
+        // 驗證極端結算不溢位且可達最高評級 EX（絕境巔峰）
         ContractScoreBreakdown score = ContractScoring.Calculate(config, extremeState, totalFloors: 55, isVictory: true);
         Assert.False(score.IsSupportMode);
-        Assert.True(score.FinalScore > 8000);
-        Assert.Equal("SSS", score.Grade);
+        Assert.True(score.FinalScore >= 25000);
+        Assert.Equal("EX", score.Grade);
     }
 
     [Fact]

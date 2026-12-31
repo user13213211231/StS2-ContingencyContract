@@ -16,7 +16,7 @@ namespace ActDifficultyScaler;
 public static class Entry
 {
     public const string ModId = "ActDifficultyScaler";
-    public const string Version = "0.15.1";
+    public const string Version = "0.16.0";
     public const string RunConfigKey = "act_difficulty_config";
     public const string ContractStateKey = "act_contract_state";
     public const string DefaultsKey = "defaults";
@@ -101,6 +101,8 @@ public static class Entry
                 contentRegistry.RegisterPower<BladeDancePower>();
                 contentRegistry.RegisterPower<MechaLockdownPower>();
                 contentRegistry.RegisterPower<MechaOverloadPower>();
+                contentRegistry.RegisterPower<FireRotationPower>();
+                contentRegistry.RegisterPower<SharedLogisticsPower>();
                 contentRegistry.RegisterCard<StatusCardPool, RuggedTerrainCard>();
                 CollectibleRelicRegistry.RegisterAll(contentRegistry);
             }
@@ -239,6 +241,20 @@ public static class Entry
     {
         DefaultsStore.Modify<DifficultyDefaults>(DefaultsKey, defaults => defaults.CopyFrom(config));
         DefaultsStore.Save(DefaultsKey);
+    }
+
+    public static void SaveHudPreferences(bool dockRight, int expandStage)
+    {
+        try
+        {
+            DefaultsStore.Modify<DifficultyDefaults>(DefaultsKey, defaults =>
+            {
+                defaults.HudDockRight = dockRight;
+                defaults.HudExpandStage = Math.Clamp(expandStage, 0, 2);
+            });
+            DefaultsStore.Save(DefaultsKey);
+        }
+        catch { }
     }
 
     public static bool TryGetRunConfig(IRunState? runState, out DifficultyRunConfig config)
