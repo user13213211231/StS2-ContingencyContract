@@ -37,6 +37,13 @@ public static class ContractSelectionOverlay
             return;
         }
 
+        // 多人戰鬥進行中不彈出合約投票視窗（改由 AfterCombatEnd 戰後獎勵畫面統一觸發），
+        // 避免投票結算發放遺物／金幣／藏品時與隊友出牌 Checksum 產生非同步競態斷線。
+        if (ContractMultiplayerSync.IsInMultiplayerCombat(runState))
+        {
+            return;
+        }
+
         int totalFloor = runState.TotalFloor;
         int interval = config.ContractIntervalFloors;
         int targetMilestone = totalFloor / interval;
@@ -69,7 +76,7 @@ public static class ContractSelectionOverlay
 
         if (state.PendingMilestone != targetMilestone || state.PendingOfferFamilyIds.Count == 0)
         {
-            int seed = HashCode.Combine(runState.Rng.StringSeed, targetMilestone, state.SelectedTagIds.Count);
+            int seed = DeterministicHash.Combine(runState.Rng.StringSeed, targetMilestone, state.SelectedTagIds.Count);
             var rng = new Random(seed);
             bool isMultiplayer = runState.Players.Count >= 2;
             List<string> offerFamilies = ContractCatalog.RollOfferFamilyIds(state.SelectedTagIds, rng, isMultiplayer, 3, config.SamiDlcEnabled);
@@ -89,7 +96,7 @@ public static class ContractSelectionOverlay
                 return;
             }
 
-            int alterSeed = HashCode.Combine(runState.Rng.StringSeed, "alter_roll", targetMilestone, state.Sami.CollapseValue);
+            int alterSeed = DeterministicHash.Combine(runState.Rng.StringSeed, "alter_roll", targetMilestone, state.Sami.CollapseValue);
             List<string> alterOfferIds = SamiCollapseEngine.RollAlterOfferFamilyIds(offerFamilies, state.Sami, config.AbyssModeEnabled, alterSeed);
 
             Entry.ContractState.Modify(runState, s =>
@@ -111,6 +118,11 @@ public static class ContractSelectionOverlay
 
     public static void ReopenPendingIfNeeded(RunState runState)
     {
+        if (ContractMultiplayerSync.IsInMultiplayerCombat(runState))
+        {
+            return;
+        }
+
         if (!Entry.TryGetContractState(runState, out ContractRunState? state) || state == null)
         {
             return;
@@ -144,6 +156,12 @@ public static class ContractSelectionOverlay
                 CloseActive();
             }
 
+            return;
+        }
+
+        // 多人戰鬥進行中不覆蓋戰場彈出投票窗，待 AfterCombatEnd 戰後統一開啟
+        if (ContractMultiplayerSync.IsInMultiplayerCombat(runState))
+        {
             return;
         }
 
@@ -234,7 +252,7 @@ public static class ContractSelectionOverlay
             return;
         }
 
-        int tieSeed = HashCode.Combine(
+        int tieSeed = DeterministicHash.Combine(
             runState.Rng.StringSeed,
             "vote_tiebreak",
             milestone,
@@ -907,7 +925,7 @@ public static class ContractSelectionOverlay
                     }
                     if (state.Sami.Enabled)
                     {
-                        int fSeed = HashCode.Combine(runState.Rng.StringSeed, "alter_foldartal", milestone, signedDef.FamilyId);
+                        int fSeed = DeterministicHash.Combine(runState.Rng.StringSeed, "alter_foldartal", milestone, signedDef.FamilyId);
                         SamiCollapseEngine.GrantRandomFoldartal(state.Sami, fSeed);
                     }
                 }

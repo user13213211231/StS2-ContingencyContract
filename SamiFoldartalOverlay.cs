@@ -241,7 +241,7 @@ public static class SamiFoldartalOverlay
                         SamiFoldartalDeclareResult? res = null;
                         Entry.ContractState.Modify(runState, cur =>
                         {
-                            int seed = HashCode.Combine(runState.Rng.StringSeed, "foldartal", runState.TotalFloor, cur.Sami.CollapseValue, selectedLayout, selectedEffect);
+                            int seed = DeterministicHash.Combine(runState.Rng.StringSeed, "foldartal", runState.TotalFloor, cur.Sami.CollapseValue, selectedLayout, selectedEffect);
                             res = SamiCollapseEngine.DeclareFoldartal(cur.Sami, selectedLayout, selectedEffect, seed);
                         });
 
@@ -1112,7 +1112,7 @@ public static class SamiFoldartalOverlay
 
             if (totalCollapseDelta != 0)
             {
-                int seed = HashCode.Combine(runState.Rng.StringSeed, "node_stamp", runState.TotalFloor, st.Sami.CollapseValue);
+                int seed = DeterministicHash.Combine(runState.Rng.StringSeed, "node_stamp", runState.TotalFloor, st.Sami.CollapseValue);
                 lastTransition = SamiCollapseEngine.AdjustCollapse(st.Sami, totalCollapseDelta, seed);
             }
         });
@@ -1134,38 +1134,78 @@ public static class SamiFoldartalOverlay
 
     private static async Task ApplyFoldartalImmediateRewardsAsync(RunState runState, SamiFoldartalDeclareResult res)
     {
-        try
+        if (Entry.IsAuthoritativeHost() &&
+            runState.Players.Count >= 2 &&
+            (res.ImmediateGold > 0 || res.ImmediateMaxHpBonus > 0 || res.ImmediateHealFraction > 0m))
         {
-            ContractRewardExecutor.IsGrantingReward = true;
-            foreach (Player p in runState.Players)
+            ContractMultiplayerSync.BroadcastFoldartalReward(
+                res.ImmediateGold,
+                res.ImmediateMaxHpBonus,
+                res.ImmediateHealFraction);
+        }
+
+        await ApplyFoldartalImmediateRewardsCoreAsync(
+            runState,
+            res.ImmediateGold,
+            res.ImmediateMaxHpBonus,
+            res.ImmediateHealFraction,
+            syncConvergenceMaxHp: true);
+    }
+
+    internal static async Task ApplyFoldartalImmediateRewardsCoreAsync(
+        RunState runState,
+        int immediateGold,
+        int immediateMaxHpBonus,
+        decimal immediateHealFraction,
+        bool syncConvergenceMaxHp)
+    {
+        if (ContractMultiplayerSync.IsInMultiplayerCombat(runState))
+        {
+            ContractMultiplayerSync.EnqueueOrRunGrant(
+                runState,
+                $"foldartal_reward:{immediateGold}:{immediateMaxHpBonus}:{immediateHealFraction}",
+                rs => ApplyFoldartalImmediateRewardsCoreAsync(
+                    rs,
+                    immediateGold,
+                    immediateMaxHpBonus,
+                    immediateHealFraction,
+                    syncConvergenceMaxHp));
+            return;
+        }
+
+        using (ContractRewardExecutor.BeginRewardGrantScope())
+        {
+            try
             {
-                if (res.ImmediateGold > 0)
+                foreach (Player p in runState.Players.OrderBy(pl => pl.NetId))
                 {
-                    await PlayerCmd.GainGold(res.ImmediateGold, p);
+                    if (immediateGold > 0)
+                    {
+                        await PlayerCmd.GainGold(immediateGold, p);
+                    }
+
+                    if (immediateMaxHpBonus > 0)
+                    {
+                        await CreatureCmd.GainMaxHp(p.Creature, immediateMaxHpBonus);
+                    }
+
+                    if (immediateHealFraction > 0m && p.Creature.IsAlive)
+                    {
+                        decimal healAmt = Math.Max(1m, DifficultyMath.RoundAwayFromZero(p.Creature.MaxHp * immediateHealFraction));
+                        await CreatureCmd.Heal(p.Creature, healAmt);
+                    }
                 }
 
-                if (res.ImmediateMaxHpBonus > 0)
+                if (syncConvergenceMaxHp)
                 {
-                    await CreatureCmd.GainMaxHp(p.Creature, res.ImmediateMaxHpBonus);
-                }
-
-                if (res.ImmediateHealFraction > 0m && p.Creature.IsAlive)
-                {
-                    decimal healAmt = Math.Max(1m, DifficultyMath.RoundAwayFromZero(p.Creature.MaxHp * res.ImmediateHealFraction));
-                    await CreatureCmd.Heal(p.Creature, healAmt);
+                    // 坍縮值降低時立即檢查「趨同性消耗」是否要回補最大生命上限！
+                    await DifficultyCombatModel.SyncConvergenceMaxHpAsync(runState);
                 }
             }
-
-            // 坍縮值降低時立即檢查「趨同性消耗」是否要回補最大生命上限！
-            await DifficultyCombatModel.SyncConvergenceMaxHpAsync(runState);
-        }
-        catch (Exception ex)
-        {
-            Entry.Logger.Warn($"[{Entry.ModId}] ApplyFoldartalImmediateRewardsAsync failed: {ex.Message}");
-        }
-        finally
-        {
-            ContractRewardExecutor.IsGrantingReward = false;
+            catch (Exception ex)
+            {
+                Entry.Logger.Warn($"[{Entry.ModId}] ApplyFoldartalImmediateRewardsAsync failed: {ex.Message}");
+            }
         }
     }
 }

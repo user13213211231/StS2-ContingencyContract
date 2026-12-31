@@ -338,7 +338,10 @@ void fragment() {
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] ClearMapTargetingModeUi failed: {ex.Message}");
+        }
     }
 
     private static void BeginMapTargetingModeImmediate(
@@ -465,7 +468,7 @@ void fragment() {
                     SamiFoldartalDeclareResult? res = null;
                     Entry.ContractState.Modify(runState, st =>
                     {
-                        int seed = HashCode.Combine(runState.Rng.StringSeed, "map_foldartal", targetCoord.col, targetCoord.row, st.Sami.OwnedFoldartals.Count);
+                        int seed = DeterministicHash.Combine(runState.Rng.StringSeed, "map_foldartal", targetCoord.col, targetCoord.row, st.Sami.OwnedFoldartals.Count);
                         res = SamiCollapseEngine.DeclareFoldartalOnMap(st.Sami, runState.Map, layoutId, effectId, targetCoord, currentRow, seed);
                     });
 
@@ -678,7 +681,10 @@ void fragment() {
             tw.TweenProperty(card, "scale", Vector2.One, 0.14f).SetTrans(Tween.TransitionType.Back).SetEase(Tween.EaseType.Out);
             tw.TweenProperty(card, "modulate", Colors.White, 0.18f);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] PlayAlterCardGlitchReveal failed: {ex.Message}");
+        }
     }
 }
 

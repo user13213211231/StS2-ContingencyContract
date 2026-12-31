@@ -16,7 +16,7 @@ namespace ActDifficultyScaler;
 public static class Entry
 {
     public const string ModId = "ActDifficultyScaler";
-    public const string Version = "0.17.0";
+    public const string Version = "0.17.2";
     public const string RunConfigKey = "act_difficulty_config";
     public const string ContractStateKey = "act_contract_state";
     public const string DefaultsKey = "defaults";
@@ -129,6 +129,7 @@ public static class Entry
             RitsuLibFramework.SubscribeLifecycle<RunStartedEvent>(evt =>
             {
                 DifficultyCombatModel.ClearTransientCombatState();
+                ContractMultiplayerSync.ClearPendingGrants();
                 ContractSelectionOverlay.CloseActive();
                 CollectibleSelectionOverlay.CloseActive();
                 PlayerStatsOverlay.CloseActive();
@@ -139,6 +140,7 @@ public static class Entry
 
                 if (TryGetRunConfig(evt.RunState, out DifficultyRunConfig config))
                 {
+                    config.Normalize();
                     if ((config.AbyssModeEnabled || config.SamiDlcEnabled) && evt.RunState is RunState concreteStart)
                     {
                         ContractState.Modify(concreteStart, s =>
@@ -161,6 +163,7 @@ public static class Entry
             RitsuLibFramework.SubscribeLifecycle<RunLoadedEvent>(evt =>
             {
                 DifficultyCombatModel.ClearTransientCombatState();
+                ContractMultiplayerSync.ClearPendingGrants();
                 ContractSelectionOverlay.CloseActive();
                 CollectibleSelectionOverlay.CloseActive();
                 PlayerStatsOverlay.CloseActive();
@@ -169,9 +172,18 @@ public static class Entry
                 SamiEndingBossOverlay.CloseActive();
                 DifficultyHudPanel.ResetRecentChanges();
 
-                if (IsAuthoritativeHost() && TryGetContractState(evt.RunState, out ContractRunState? contracts) && contracts != null)
+                if (TryGetRunConfig(evt.RunState, out DifficultyRunConfig loadedConfig))
                 {
-                    ContractMultiplayerSync.BroadcastFromHost(contracts);
+                    loadedConfig.Normalize();
+                }
+
+                if (TryGetContractState(evt.RunState, out ContractRunState? loadedContracts) && loadedContracts != null)
+                {
+                    loadedContracts.Normalize();
+                    if (IsAuthoritativeHost())
+                    {
+                        ContractMultiplayerSync.BroadcastFromHost(loadedContracts);
+                    }
                 }
 
                 CollectibleRelicRegistry.SyncAllOwnedRelicsOnLoad(evt.RunState);
@@ -184,6 +196,7 @@ public static class Entry
             RitsuLibFramework.SubscribeLifecycle<RunEndedEvent>(_ =>
             {
                 DifficultyCombatModel.ClearTransientCombatState();
+                ContractMultiplayerSync.ClearPendingGrants();
                 ContractSelectionOverlay.CloseActive();
                 CollectibleSelectionOverlay.CloseActive();
                 ContractCodexOverlay.CloseActive();
@@ -202,7 +215,7 @@ public static class Entry
                 {
                     ContractState.Modify(concreteRun, s =>
                     {
-                        int seed = HashCode.Combine(concreteRun.Rng.StringSeed, concreteRun.CurrentActIndex, s.Sami.CollapseValue, "dominion");
+                        int seed = DeterministicHash.Combine(concreteRun.Rng.StringSeed, concreteRun.CurrentActIndex, s.Sami.CollapseValue, "dominion");
                         SamiCollapseEngine.EnsureDominionMapCoords(s.Sami, concreteRun.Map, concreteRun.CurrentActIndex, concreteRun.CurrentMapCoord?.row ?? -1, seed);
                     });
                     ContractMultiplayerSync.BroadcastFromHost(GetOrCreateContractState(concreteRun));
@@ -238,7 +251,7 @@ public static class Entry
             ContractSettlementPanel.Register();
 
             var harmony = new Harmony(ModId);
-            harmony.PatchAll(assembly);
+            ApplyHarmonyPatchesSafely(harmony, assembly);
 
             Logger.Info($"[{ModId}] v{Version} initialized successfully.");
         }
@@ -294,7 +307,39 @@ public static class Entry
             });
             DefaultsStore.Save(DefaultsKey);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Logger.Warn($"[{ModId}] SaveHudPreferences failed: {ex.Message}");
+        }
+    }
+
+    private static void ApplyHarmonyPatchesSafely(Harmony harmony, Assembly assembly)
+    {
+        var patchTypes = assembly.GetTypes()
+            .Where(t => t.GetCustomAttributes(typeof(HarmonyPatch), inherit: false).Length > 0)
+            .OrderBy(t => t.FullName, StringComparer.Ordinal)
+            .ToList();
+
+        int succeeded = 0;
+        var failed = new List<string>();
+        foreach (Type patchType in patchTypes)
+        {
+            try
+            {
+                harmony.CreateClassProcessor(patchType).Patch();
+                succeeded++;
+            }
+            catch (Exception ex)
+            {
+                failed.Add(patchType.Name);
+                Logger.Error($"[{ModId}] Harmony patch failed for {patchType.FullName}: {ex.Message}");
+            }
+        }
+
+        if (failed.Count > 0)
+        {
+            Logger.Warn($"[{ModId}] Harmony patching completed with {succeeded} succeeded, {failed.Count} failed: {string.Join(", ", failed)}");
+        }
     }
 
     public static bool TryGetRunConfig(IRunState? runState, out DifficultyRunConfig config)
@@ -310,7 +355,6 @@ public static class Entry
             return false;
         }
 
-        stored.Normalize();
         config = stored;
         return true;
     }
@@ -328,7 +372,6 @@ public static class Entry
             return false;
         }
 
-        stored.Normalize();
         state = stored;
         return true;
     }
@@ -341,6 +384,7 @@ public static class Entry
         }
 
         var created = new ContractRunState();
+        created.Normalize();
         ContractState.Set(runState, created);
         return created;
     }

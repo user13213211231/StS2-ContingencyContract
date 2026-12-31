@@ -470,7 +470,10 @@ internal static class CollectibleRelicRegistry
     /// </summary>
     public static void EnsureObtainedForPlayerFireAndForget(RunState runState, ulong playerNetId, string collectibleId)
     {
-        _ = EnsureObtainedForPlayerAsync(runState, playerNetId, collectibleId);
+        ContractMultiplayerSync.EnqueueOrRunGrant(
+            runState,
+            $"collectible_relic:{playerNetId}:{collectibleId}",
+            rs => EnsureObtainedForPlayerAsync(rs, playerNetId, collectibleId));
     }
 
     public static void SyncAllOwnedRelicsOnLoad(RunState runState)

@@ -1,10 +1,12 @@
 using System.Text;
 using System.Text.Json;
 using Godot;
+using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 using STS2RitsuLib.Networking.Sidecar;
 
@@ -14,6 +16,7 @@ internal sealed record CollectiblePickMessage(ulong PlayerNetId, string Collecti
 internal sealed record CollectibleCardUpgradeMessage(ulong PlayerNetId, int DeckIndex, string CardId);
 internal sealed record ContractVoteMessage(ulong PlayerNetId, int Milestone, string ChoiceKey);
 internal sealed record AbyssBossSyncMessage(ulong PlayerNetId, string Action, string BossId, string ApexTagId);
+internal sealed record FoldartalImmediateRewardMessage(int Gold, int MaxHpBonus, decimal HealFraction);
 
 /// <summary>
 /// 透過 RitsuLib Sidecar 類型化訊息通道：
@@ -63,11 +66,118 @@ internal static class ContractMultiplayerSync
         Delivery: RitsuLibSidecarDeliverySemantics.StableSync,
         Required: false);
 
+    private static readonly RitsuLibSidecarMessageDescriptor<FoldartalImmediateRewardMessage> FoldartalRewardDescriptor = new(
+        ModuleId: Entry.ModId,
+        MessageKey: "foldartal_reward_sync",
+        Serialize: static msg => Encoding.UTF8.GetBytes(JsonSerializer.Serialize(msg)),
+        Deserialize: static bytes => JsonSerializer.Deserialize<FoldartalImmediateRewardMessage>(Encoding.UTF8.GetString(bytes)) ?? new FoldartalImmediateRewardMessage(0, 0, 0m),
+        Delivery: RitsuLibSidecarDeliverySemantics.StableSync,
+        Required: false);
+
     private static IDisposable? _stateSubscription;
     private static IDisposable? _pickSubscription;
     private static IDisposable? _voteSubscription;
     private static IDisposable? _upgradeSubscription;
     private static IDisposable? _abyssSubscription;
+    private static IDisposable? _foldartalRewardSubscription;
+
+    private static readonly List<(string Tag, Func<RunState, Task> Action)> PendingPostCombatGrants = [];
+    private static readonly HashSet<string> PendingGrantTags = new(StringComparer.Ordinal);
+    private static bool _flushingPendingGrants;
+
+    /// <summary>
+    /// 判斷目前是否處於「多人對局且戰鬥正在進行中」。
+    /// 在此狀態下不可透過非同步 Sidecar 通道直接修改 Player.Relics / Gold / Deck / MaxHp，
+    /// 以免與遊戲本體的 PlayCardAction / AfterPlayerTurnStart Checksum 競態導致 StateDivergence 掉線。
+    /// </summary>
+    public static bool IsInMultiplayerCombat(RunState? runState)
+    {
+        if (runState == null || runState.Players.Count < 2)
+        {
+            return false;
+        }
+
+        if (CombatManager.Instance?.IsInProgress == true)
+        {
+            return true;
+        }
+
+        if (DifficultyCombatModel.IsCombatActive)
+        {
+            return true;
+        }
+
+        return runState.CurrentRoom is CombatRoom { IsPreFinished: false } cr &&
+               !DifficultyCombatModel.IsCombatRoomFinished(cr);
+    }
+
+    public static void ClearPendingGrants()
+    {
+        PendingPostCombatGrants.Clear();
+        PendingGrantTags.Clear();
+        _flushingPendingGrants = false;
+    }
+
+    /// <summary>
+    /// 執行會修改 RunState（遺物／金幣／生命上限／牌組升級）的獎勵邏輯：
+    /// - 單人或非戰鬥期間：立即執行。
+    /// - 多人戰鬥期間：排入佇列並於 AfterCombatEnd 戰後結算畫面統一依序執行，徹底消除非同步 Checksum 競態。
+    /// </summary>
+    public static void EnqueueOrRunGrant(RunState runState, string tag, Func<RunState, Task> grantAction)
+    {
+        if (IsInMultiplayerCombat(runState))
+        {
+            if (PendingGrantTags.Add(tag))
+            {
+                PendingPostCombatGrants.Add((tag, grantAction));
+                Entry.Logger.Info($"[{Entry.ModId}] Deferred multiplayer RunState grant '{tag}' until combat ends.");
+            }
+
+            return;
+        }
+
+        _ = RunGrantSafelyAsync(runState, tag, grantAction);
+    }
+
+    public static async Task FlushPendingGrantsAsync(RunState runState)
+    {
+        if (_flushingPendingGrants || PendingPostCombatGrants.Count == 0 || IsInMultiplayerCombat(runState))
+        {
+            return;
+        }
+
+        _flushingPendingGrants = true;
+        try
+        {
+            while (PendingPostCombatGrants.Count > 0 && !IsInMultiplayerCombat(runState))
+            {
+                List<(string Tag, Func<RunState, Task> Action)> batch = [.. PendingPostCombatGrants];
+                PendingPostCombatGrants.Clear();
+                PendingGrantTags.Clear();
+
+                foreach ((string tag, Func<RunState, Task> action) in batch)
+                {
+                    await RunGrantSafelyAsync(runState, tag, action);
+                }
+            }
+        }
+        finally
+        {
+            _flushingPendingGrants = false;
+        }
+    }
+
+    private static async Task RunGrantSafelyAsync(RunState runState, string tag, Func<RunState, Task> grantAction)
+    {
+        try
+        {
+            await grantAction(runState);
+        }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] Deferred/immediate grant '{tag}' failed: {ex.Message}");
+        }
+    }
 
     public static void Register()
     {
@@ -100,6 +210,56 @@ internal static class ContractMultiplayerSync
             RitsuLibSidecarTypedMessageRegistry.Register(AbyssBossDescriptor);
             _abyssSubscription = RitsuLibSidecarTypedMessageRegistry.Subscribe(AbyssBossDescriptor, OnAbyssBossSyncReceived);
         }
+
+        if (_foldartalRewardSubscription == null)
+        {
+            RitsuLibSidecarTypedMessageRegistry.Register(FoldartalRewardDescriptor);
+            _foldartalRewardSubscription = RitsuLibSidecarTypedMessageRegistry.Subscribe(FoldartalRewardDescriptor, OnFoldartalRewardReceived);
+        }
+    }
+
+    public static void BroadcastFoldartalReward(int gold, int maxHpBonus, decimal healFraction)
+    {
+        INetGameService? netService = RunManager.Instance?.NetService;
+        if (netService == null || netService.Type != NetGameType.Host)
+        {
+            return;
+        }
+
+        try
+        {
+            var payload = new FoldartalImmediateRewardMessage(gold, maxHpBonus, healFraction);
+            RitsuLibSidecarTypedMessageRegistry.Broadcast(netService, FoldartalRewardDescriptor, payload);
+        }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] Failed to broadcast foldartal immediate reward: {ex.Message}");
+        }
+    }
+
+    private static void OnFoldartalRewardReceived(RitsuLibSidecarTypedDispatchContext<FoldartalImmediateRewardMessage> context)
+    {
+        if (context.IsHostIngest || context.Message == null)
+        {
+            return;
+        }
+
+        FoldartalImmediateRewardMessage msg = context.Message;
+        Callable.From(() =>
+        {
+            RunState? runState = RunManager.Instance?.DebugOnlyGetState();
+            if (runState == null)
+            {
+                return;
+            }
+
+            _ = SamiFoldartalOverlay.ApplyFoldartalImmediateRewardsCoreAsync(
+                runState,
+                msg.Gold,
+                msg.MaxHpBonus,
+                msg.HealFraction,
+                syncConvergenceMaxHp: false);
+        }).CallDeferred();
     }
 
     public static void BroadcastFromHost(ContractRunState state)
@@ -197,6 +357,58 @@ internal static class ContractMultiplayerSync
         }
     }
 
+    /// <summary>
+    /// 純邏輯驗證：檢查連線訊息的真實傳送者（SenderNetId）是否與宣稱的 PlayerNetId 一致（供單元測試直接呼叫）。
+    /// </summary>
+    internal static bool IsValidSenderForClaimedPlayer(
+        ulong senderNetId,
+        ulong claimedPlayerNetId,
+        bool isHostIngest)
+    {
+        if (!isHostIngest)
+        {
+            return true;
+        }
+
+        return senderNetId != 0UL && claimedPlayerNetId != 0UL && senderNetId == claimedPlayerNetId;
+    }
+
+    private static bool VerifySenderMatchesClaimedPlayer(
+        ulong senderNetId,
+        ulong claimedPlayerNetId,
+        bool isHostIngest,
+        string channel)
+    {
+        if (IsValidSenderForClaimedPlayer(senderNetId, claimedPlayerNetId, isHostIngest))
+        {
+            return true;
+        }
+
+        Entry.Logger.Warn($"[{Entry.ModId}] Rejected spoofed '{channel}' message: sender={senderNetId}, claimed={claimedPlayerNetId}");
+        return false;
+    }
+
+    /// <summary>
+    /// 房主端驗證隊友挑選的藏品確實位於該玩家當次（PickIndex）確定性產生的三選一清單中。
+    /// </summary>
+    internal static bool IsCollectibleInDeterministicOffer(
+        ContractRunState state,
+        string stringSeed,
+        ulong playerNetId,
+        int pickIndex,
+        string collectibleId)
+    {
+        if (string.IsNullOrWhiteSpace(collectibleId))
+        {
+            return false;
+        }
+
+        IReadOnlyList<string> owned = state.GetPlayerCollectibleIds(playerNetId);
+        int seed = DeterministicHash.Combine(stringSeed, "collectible_offer", playerNetId, pickIndex);
+        List<string> offers = CollectibleCatalog.RollOffers(owned, new Random(seed), 3, state.Sami.Enabled);
+        return offers.Contains(collectibleId, StringComparer.Ordinal);
+    }
+
     private static void OnCollectibleUpgradeReceived(RitsuLibSidecarTypedDispatchContext<CollectibleCardUpgradeMessage> context)
     {
         if (context.Message == null || string.IsNullOrWhiteSpace(context.Message.CardId))
@@ -206,6 +418,11 @@ internal static class ContractMultiplayerSync
 
         CollectibleCardUpgradeMessage msg = context.Message;
         bool isHostIngest = context.IsHostIngest;
+        if (!VerifySenderMatchesClaimedPlayer(context.SenderNetId, msg.PlayerNetId, isHostIngest, "collectible_upgrade_sync"))
+        {
+            return;
+        }
+
         Callable.From(() => ApplyChosenCardUpgrade(msg, isHostIngest)).CallDeferred();
     }
 
@@ -240,8 +457,20 @@ internal static class ContractMultiplayerSync
 
                     if (match != null)
                     {
-                        CardCmd.Upgrade(match);
-                        Entry.Logger.Info($"[{Entry.ModId}] Synced chosen card upgrade '{msg.CardId}' for player {msg.PlayerNetId}.");
+                        CardModel targetCard = match;
+                        EnqueueOrRunGrant(
+                            runState,
+                            $"card_upgrade:{msg.PlayerNetId}:{msg.DeckIndex}:{msg.CardId}",
+                            _ =>
+                            {
+                                if (targetCard.IsUpgradable)
+                                {
+                                    CardCmd.Upgrade(targetCard);
+                                    Entry.Logger.Info($"[{Entry.ModId}] Synced chosen card upgrade '{msg.CardId}' for player {msg.PlayerNetId}.");
+                                }
+
+                                return Task.CompletedTask;
+                            });
                     }
                 }
             }
@@ -297,11 +526,37 @@ internal static class ContractMultiplayerSync
 
         AbyssBossSyncMessage msg = context.Message;
         bool isHostIngest = context.IsHostIngest;
+
+        // 房主專屬控制指令不可由隊友偽造發送至房主；隊友上報 ready 則必須比對真實 SenderNetId
+        if (string.Equals(msg.Action, "ready", StringComparison.Ordinal))
+        {
+            if (!VerifySenderMatchesClaimedPlayer(context.SenderNetId, msg.PlayerNetId, isHostIngest, "abyss_boss_sync:ready"))
+            {
+                return;
+            }
+        }
+        else if (isHostIngest)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] Rejected unauthorized client abyss_boss_sync action '{msg.Action}' from {context.SenderNetId}");
+            return;
+        }
+
         if (string.Equals(msg.Action, "launch_sami_will", StringComparison.Ordinal))
         {
             Callable.From(SamiEndingBossOverlay.OnMultiplayerLaunchReceived).CallDeferred();
             return;
         }
+
+        if (string.Equals(msg.Action, "sami_ending_heal", StringComparison.Ordinal))
+        {
+            Callable.From(() =>
+            {
+                RunState? rs = RunManager.Instance?.DebugOnlyGetState();
+                if (rs != null) SamiEndingBossOverlay.EnsurePreEndingHealAppliedLocally(rs);
+            }).CallDeferred();
+            return;
+        }
+
         Callable.From(() => AbyssProtocolRouletteOverlay.OnMultiplayerSyncReceived(msg, isHostIngest)).CallDeferred();
     }
 
@@ -313,6 +568,11 @@ internal static class ContractMultiplayerSync
         }
 
         ContractVoteMessage msg = context.Message;
+        if (!VerifySenderMatchesClaimedPlayer(context.SenderNetId, msg.PlayerNetId, context.IsHostIngest, "contract_vote_sync"))
+        {
+            return;
+        }
+
         Callable.From(() => ApplyContractVoteOnHost(msg)).CallDeferred();
     }
 
@@ -347,6 +607,11 @@ internal static class ContractMultiplayerSync
         }
 
         CollectiblePickMessage msg = context.Message;
+        if (!VerifySenderMatchesClaimedPlayer(context.SenderNetId, msg.PlayerNetId, context.IsHostIngest, "collectible_pick_sync"))
+        {
+            return;
+        }
+
         Callable.From(() => ApplyCollectiblePickOnHost(msg)).CallDeferred();
     }
 
@@ -369,7 +634,14 @@ internal static class ContractMultiplayerSync
             Entry.ContractState.Modify(runState, state =>
             {
                 state.Normalize();
-                added = state.TryRecordPlayerCollectible(msg.PlayerNetId, msg.CollectibleId);
+                if (!IsCollectibleInDeterministicOffer(state, runState.Rng.StringSeed, msg.PlayerNetId, msg.PickIndex, msg.CollectibleId))
+                {
+                    Entry.Logger.Warn(
+                        $"[{Entry.ModId}] Rejected invalid collectible pick '{msg.CollectibleId}' for player {msg.PlayerNetId} (pickIndex={msg.PickIndex}, not in deterministic offer).");
+                    return;
+                }
+
+                added = state.TryRecordPlayerCollectible(msg.PlayerNetId, msg.CollectibleId, expectedPickIndex: msg.PickIndex);
             });
 
             if (added && CollectibleCatalog.TryGet(msg.CollectibleId, out CollectibleDefinition def))
@@ -410,6 +682,9 @@ internal static class ContractMultiplayerSync
             }
 
             ContractRunState current = Entry.GetOrCreateContractState(runState);
+            int previousConvergenceLoss = current.Sami.ConvergenceAppliedMaxHpLoss;
+            bool previousEndingSuppliesGranted = current.Sami.EndingBossSuppliesGranted;
+            bool previousAbyssTriggered = current.AbyssFinalBossTriggered;
             var previousTags = new HashSet<string>(current.SelectedTagIds, StringComparer.Ordinal);
             var previousCollectibles = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
             foreach ((string k, List<string> list) in current.PlayerCollectibles)
@@ -449,9 +724,36 @@ internal static class ContractMultiplayerSync
                 }
             });
 
-            // 同步發放新簽署終極協議的即時獎勵
+            // 同步「趨同性消耗」最大生命變化，避免僅房主改動 MaxHp 導致狀態分歧
+            int convergenceDelta = incoming.Sami.ConvergenceAppliedMaxHpLoss - previousConvergenceLoss;
+            if (convergenceDelta != 0)
+            {
+                EnqueueOrRunGrant(
+                    runState,
+                    $"convergence_maxhp:{previousConvergenceLoss}->{incoming.Sami.ConvergenceAppliedMaxHpLoss}",
+                    rs => DifficultyCombatModel.ApplyConvergenceMaxHpDeltaAsync(rs, convergenceDelta));
+            }
+
+            // 同步薩米終局戰前 35% 回血補給（當房主廣播 EndingBossSuppliesGranted 轉為 true 時，隊友端亦立即補齊回血）
+            if (!previousEndingSuppliesGranted && incoming.Sami.EndingBossSuppliesGranted)
+            {
+                SamiEndingBossOverlay.EnsurePreEndingHealAppliedLocally(runState);
+            }
+
+            // 同步絕境關底戰前 50% 回血與固定種子（999）額外終極協議發獎（防止房主先跳過輪盤導致隊友漏領或種子不同）
+            if (!previousAbyssTriggered && incoming.AbyssFinalBossTriggered)
+            {
+                AbyssProtocolRouletteOverlay.EnsurePreBossHealAndApexRewardAppliedLocally(runState, incoming.AbyssBonusApexTagId);
+            }
+
+            // 同步發放新簽署終極協議的即時獎勵（絕境關底額外終極協議改由上方固定種子 999 通道統一發放，避免用錯誤里程碑重發）
             foreach (string tagId in incoming.SelectedTagIds)
             {
+                if (string.Equals(tagId, incoming.AbyssBonusApexTagId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
                 if (!previousTags.Contains(tagId) &&
                     ContractCatalog.TryGet(tagId, out ContractDefinition def) &&
                     def.SignupReward is { HasAnyReward: true })

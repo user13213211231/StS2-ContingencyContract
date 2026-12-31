@@ -52,13 +52,21 @@ internal static class TacticalTheme
         };
     }
 
+    private static StyleBoxFlat? _cachedMainPanelGold;
+    private static StyleBoxFlat? _cachedMainPanelCrimson;
+    private static StyleBoxFlat? _cachedBenefitStyle;
+    private static StyleBoxFlat? _cachedInputNormal;
+    private static StyleBoxFlat? _cachedInputFocus;
+    private static StyleBoxFlat? _cachedInputReadOnly;
+    private static readonly Dictionary<TacticalButtonKind, (Color Text, StyleBoxFlat Normal, StyleBoxFlat Hover, StyleBoxFlat Pressed, StyleBoxFlat Focus, StyleBoxFlat Disabled)> ButtonStyleCache = new();
+
     public static PanelContainer CreateBenefitBanner(string benefitText, float maxWidth = 262f)
     {
         var panel = new PanelContainer
         {
             CustomMinimumSize = new Vector2(maxWidth, 0f)
         };
-        panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        _cachedBenefitStyle ??= new StyleBoxFlat
         {
             BgColor = BenefitBg,
             BorderColor = BenefitEmerald,
@@ -74,7 +82,8 @@ internal static class TacticalTheme
             ContentMarginTop = 5,
             ContentMarginRight = 8,
             ContentMarginBottom = 5
-        });
+        };
+        panel.AddThemeStyleboxOverride("panel", _cachedBenefitStyle);
 
         var lbl = new Label
         {
@@ -109,23 +118,29 @@ internal static class TacticalTheme
 
     public static StyleBoxFlat CreateMainPanelStyle(bool crimsonTopBar = false)
     {
-        return new StyleBoxFlat
+        if (crimsonTopBar)
         {
-            BgColor = ObsidianBg,
-            BorderColor = crimsonTopBar ? Crimson : Gold,
-            BorderWidthTop = 3,
-            BorderWidthLeft = 1,
-            BorderWidthRight = 1,
-            BorderWidthBottom = 1,
-            CornerRadiusTopLeft = 2,
-            CornerRadiusTopRight = 2,
-            CornerRadiusBottomLeft = 2,
-            CornerRadiusBottomRight = 2,
-            ShadowColor = new Color(0f, 0f, 0f, 0.58f),
-            ShadowSize = 10,
-            ShadowOffset = new Vector2(0f, 4f)
-        };
+            return _cachedMainPanelCrimson ??= BuildMainPanelStyle(true);
+        }
+        return _cachedMainPanelGold ??= BuildMainPanelStyle(false);
     }
+
+    private static StyleBoxFlat BuildMainPanelStyle(bool crimsonTopBar) => new()
+    {
+        BgColor = ObsidianBg,
+        BorderColor = crimsonTopBar ? Crimson : Gold,
+        BorderWidthTop = 3,
+        BorderWidthLeft = 1,
+        BorderWidthRight = 1,
+        BorderWidthBottom = 1,
+        CornerRadiusTopLeft = 2,
+        CornerRadiusTopRight = 2,
+        CornerRadiusBottomLeft = 2,
+        CornerRadiusBottomRight = 2,
+        ShadowColor = new Color(0f, 0f, 0f, 0.58f),
+        ShadowSize = 10,
+        ShadowOffset = new Vector2(0f, 4f)
+    };
 
     public static StyleBoxFlat CreateDataBlockStyle(Color leftAccent)
     {
@@ -169,45 +184,57 @@ internal static class TacticalTheme
 
     public static void ApplyButtonStyle(Button button, TacticalButtonKind kind, int fontSize = 14)
     {
-        (Color bg, Color hover, Color pressed, Color border, Color text) = kind switch
+        if (!ButtonStyleCache.TryGetValue(kind, out var cached))
         {
-            TacticalButtonKind.GoldPrimary => (
-                new Color(0.20f, 0.165f, 0.075f, 0.96f),
-                new Color(0.30f, 0.245f, 0.100f, 0.98f),
-                new Color(0.14f, 0.115f, 0.055f, 0.98f),
-                Gold,
-                GoldBright),
-            TacticalButtonKind.CrimsonPrimary => (
-                new Color(0.28f, 0.075f, 0.090f, 0.96f),
-                new Color(0.42f, 0.105f, 0.125f, 0.98f),
-                new Color(0.20f, 0.055f, 0.068f, 0.98f),
-                CrimsonBright,
-                TextPrimary),
-            TacticalButtonKind.SupportBlue => (
-                new Color(0.085f, 0.205f, 0.320f, 0.96f),
-                new Color(0.125f, 0.300f, 0.455f, 0.98f),
-                new Color(0.060f, 0.150f, 0.240f, 0.98f),
-                SupportBlueBright,
-                TextPrimary),
-            _ => (
-                new Color(0.10f, 0.11f, 0.145f, 0.92f),
-                new Color(0.16f, 0.175f, 0.225f, 0.96f),
-                new Color(0.07f, 0.08f, 0.105f, 0.96f),
-                Hairline,
-                TextSecondary)
-        };
+            (Color bg, Color hover, Color pressed, Color border, Color text) = kind switch
+            {
+                TacticalButtonKind.GoldPrimary => (
+                    new Color(0.20f, 0.165f, 0.075f, 0.96f),
+                    new Color(0.30f, 0.245f, 0.100f, 0.98f),
+                    new Color(0.14f, 0.115f, 0.055f, 0.98f),
+                    Gold,
+                    GoldBright),
+                TacticalButtonKind.CrimsonPrimary => (
+                    new Color(0.28f, 0.075f, 0.090f, 0.96f),
+                    new Color(0.42f, 0.105f, 0.125f, 0.98f),
+                    new Color(0.20f, 0.055f, 0.068f, 0.98f),
+                    CrimsonBright,
+                    TextPrimary),
+                TacticalButtonKind.SupportBlue => (
+                    new Color(0.085f, 0.205f, 0.320f, 0.96f),
+                    new Color(0.125f, 0.300f, 0.455f, 0.98f),
+                    new Color(0.060f, 0.150f, 0.240f, 0.98f),
+                    SupportBlueBright,
+                    TextPrimary),
+                _ => (
+                    new Color(0.10f, 0.11f, 0.145f, 0.92f),
+                    new Color(0.16f, 0.175f, 0.225f, 0.96f),
+                    new Color(0.07f, 0.08f, 0.105f, 0.96f),
+                    Hairline,
+                    TextSecondary)
+            };
+
+            cached = (
+                text,
+                MakeBtnBox(bg, border),
+                MakeBtnBox(hover, kind == TacticalButtonKind.Ghost ? Gold : border),
+                MakeBtnBox(pressed, border),
+                MakeBtnBox(hover, GoldBright),
+                MakeBtnBox(new Color(0.07f, 0.075f, 0.095f, 0.7f), Hairline));
+            ButtonStyleCache[kind] = cached;
+        }
 
         button.AddThemeFontSizeOverride("font_size", fontSize);
-        button.AddThemeColorOverride("font_color", text);
+        button.AddThemeColorOverride("font_color", cached.Text);
         button.AddThemeColorOverride("font_hover_color", TextPrimary);
         button.AddThemeColorOverride("font_pressed_color", TextPrimary);
         button.AddThemeColorOverride("font_disabled_color", TextMuted);
 
-        button.AddThemeStyleboxOverride("normal", MakeBtnBox(bg, border));
-        button.AddThemeStyleboxOverride("hover", MakeBtnBox(hover, kind == TacticalButtonKind.Ghost ? Gold : border));
-        button.AddThemeStyleboxOverride("pressed", MakeBtnBox(pressed, border));
-        button.AddThemeStyleboxOverride("focus", MakeBtnBox(hover, GoldBright));
-        button.AddThemeStyleboxOverride("disabled", MakeBtnBox(new Color(0.07f, 0.075f, 0.095f, 0.7f), Hairline));
+        button.AddThemeStyleboxOverride("normal", cached.Normal);
+        button.AddThemeStyleboxOverride("hover", cached.Hover);
+        button.AddThemeStyleboxOverride("pressed", cached.Pressed);
+        button.AddThemeStyleboxOverride("focus", cached.Focus);
+        button.AddThemeStyleboxOverride("disabled", cached.Disabled);
     }
 
     private static StyleBoxFlat MakeBtnBox(Color bg, Color border) => new()
@@ -236,9 +263,9 @@ internal static class TacticalTheme
         edit.AddThemeColorOverride("font_placeholder_color", TextMuted);
         edit.AddThemeColorOverride("caret_color", GoldBright);
 
-        edit.AddThemeStyleboxOverride("normal", MakeInputBox(SlotBg, Hairline));
-        edit.AddThemeStyleboxOverride("focus", MakeInputBox(new Color(0.08f, 0.09f, 0.12f, 1.0f), Gold));
-        edit.AddThemeStyleboxOverride("read_only", MakeInputBox(new Color(0.045f, 0.05f, 0.07f, 0.85f), Hairline));
+        edit.AddThemeStyleboxOverride("normal", _cachedInputNormal ??= MakeInputBox(SlotBg, Hairline));
+        edit.AddThemeStyleboxOverride("focus", _cachedInputFocus ??= MakeInputBox(new Color(0.08f, 0.09f, 0.12f, 1.0f), Gold));
+        edit.AddThemeStyleboxOverride("read_only", _cachedInputReadOnly ??= MakeInputBox(new Color(0.045f, 0.05f, 0.07f, 0.85f), Hairline));
     }
 
     private static StyleBoxFlat MakeInputBox(Color bg, Color border) => new()

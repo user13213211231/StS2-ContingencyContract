@@ -2,14 +2,14 @@
   "id": "ActDifficultyScaler",
   "name": "危機合約：尖塔行動 (Contingency Contract: Spire)",
   "author": "water",
-  "version": "0.17.0",
+  "version": "0.17.2",
   "description": "黑金／紅黑戰術風《危機合約：尖塔行動》模組（Contingency Contract: Spire）：結合章節動態難度縮放、72 個危機合約詞條家族（139 階・含 12 終極協議、4 獨立 DLC 結局與 8 多人專屬）、52 件集成戰略遺物藏品、❄️ 可選 DLC《探索者的銀凇止境》（原版坍縮值循環、8 組雙階坍縮範式、獨立冰霜 HUD 與密文板祭壇宣告台、地圖國度 Shader、低機率詞條異格蛻變，以及首隻實裝終局 Boss 戰【薩米的意志：巍峨銀凇】含官方 Spine 動畫／雪原戰場／實體冰霜音效）、🔥 絕境協議模式與 EX 評級系統。非營利同人致敬作品（靈感源自《明日方舟》）。",
   "has_pck": false,
   "has_dll": true,
   "dependencies": [
     {
       "id": "STS2-RitsuLib",
-      "min_version": "0.6.12"
+      "min_version": "0.6.28"
     }
   ],
   "affects_gameplay": true,

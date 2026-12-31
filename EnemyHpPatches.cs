@@ -132,9 +132,15 @@ internal static class EnemyPhaseHpPatch
 
     private static readonly ConditionalWeakTable<Creature, PendingPhaseFill> Pending = new();
 
-    private static void Postfix(Creature creature)
+    private static void Postfix(Creature creature, ref Task __result)
     {
-        if (creature.Side != CombatSide.Enemy || creature.Monster == null || creature.CurrentHp > 0)
+        __result = ScalePhaseHpAfterAsync(__result, creature);
+    }
+
+    private static async Task ScalePhaseHpAfterAsync(Task originalTask, Creature creature)
+    {
+        await originalTask;
+        if (creature == null || creature.Side != CombatSide.Enemy || creature.Monster == null || creature.CurrentHp > 0)
         {
             return;
         }
@@ -233,9 +239,15 @@ internal static class CreatureHealPatch
         amount = Math.Max(1m, DifficultyMath.RoundAwayFromZero(amount * mult));
     }
 
-    private static void Postfix(Creature creature)
+    private static void Postfix(Creature creature, ref Task __result)
     {
-        if (EnemyPhaseHpPatch.TryConsumePending(creature, out int expectedMaxHp))
+        __result = ApplyPendingPhaseFillAfterAsync(__result, creature);
+    }
+
+    private static async Task ApplyPendingPhaseFillAfterAsync(Task originalTask, Creature creature)
+    {
+        await originalTask;
+        if (creature != null && EnemyPhaseHpPatch.TryConsumePending(creature, out int expectedMaxHp))
         {
             creature.SetCurrentHpInternal(expectedMaxHp);
         }
@@ -245,9 +257,15 @@ internal static class CreatureHealPatch
 [HarmonyPatch(typeof(CreatureCmd), nameof(CreatureCmd.SetCurrentHp))]
 internal static class EnemyPhaseSetCurrentHpPatch
 {
-    private static void Postfix(Creature creature)
+    private static void Postfix(Creature creature, ref Task __result)
     {
-        if (EnemyPhaseHpPatch.TryConsumePending(creature, out int expectedMaxHp))
+        __result = ApplyPendingPhaseFillAfterAsync(__result, creature);
+    }
+
+    private static async Task ApplyPendingPhaseFillAfterAsync(Task originalTask, Creature creature)
+    {
+        await originalTask;
+        if (creature != null && EnemyPhaseHpPatch.TryConsumePending(creature, out int expectedMaxHp))
         {
             creature.SetCurrentHpInternal(expectedMaxHp);
         }

@@ -2,6 +2,7 @@ using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Commands.Builders;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
@@ -764,7 +765,7 @@ public sealed class SamiGardenerBarrierPower : ModPowerTemplate
         if (candidates.Count > 0)
         {
             int markCount = Math.Min(candidates.Count, IsAlterVariant ? 3 : 2);
-            var rng = new Random(HashCode.Combine(player.NetId, cs.RoundNumber, candidates.Count, "sami_nursery"));
+            var rng = new Random(DeterministicHash.Combine(player.NetId, cs.RoundNumber, candidates.Count, "sami_nursery"));
             var picked = new List<CardModel>(markCount);
             while (picked.Count < markCount && candidates.Count > 0)
             {
@@ -1018,6 +1019,18 @@ public sealed class SamiNonlinearAccelPower : ModPowerTemplate
         }
     }
 
+    public bool IsMultiHitBoostActive => _triggeredThisTurn && Amount >= 2;
+
+    public override int ModifyAttackHitCount(AttackCommand attack, int hitCount)
+    {
+        if (IsMultiHitBoostActive && attack.Attacker == Owner && hitCount > 1)
+        {
+            return hitCount + 1;
+        }
+
+        return hitCount;
+    }
+
     public override decimal ModifyDamageMultiplicative(
         Creature? target,
         decimal amount,
@@ -1175,7 +1188,7 @@ public sealed class SamiDominionHandPower : ModPowerTemplate
 
         int markCount = Math.Min(hand.Count, Amount >= 2 ? 2 : 1);
         int round = Owner.CombatState?.RoundNumber ?? 1;
-        var rng = new Random(HashCode.Combine(player.NetId, round, hand.Count, "sami_dominion"));
+        var rng = new Random(DeterministicHash.Combine(player.NetId, round, hand.Count, "sami_dominion"));
         List<CardModel> pool = hand.Where(c => c.IsMutable).ToList();
         var picked = new List<CardModel>();
         while (picked.Count < markCount && pool.Count > 0)

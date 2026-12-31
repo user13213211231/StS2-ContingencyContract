@@ -31,8 +31,11 @@ public sealed record CollectibleEffectSpec
     /// <summary>常駐所有攻擊傷害加成比例（例如 0.12 = +12%）。</summary>
     public decimal AttackBonusFraction { get; init; }
 
-    /// <summary>第 1 回合額外攻擊傷害加成比例。</summary>
+    /// <summary>第 1 回合額外攻擊傷害加成比例（壓血 ≤50% 時生效，國王的新槍）。</summary>
     public decimal FirstTurnAttackBonusFraction { get; init; }
+
+    /// <summary>第 1 回合無條件常駐攻擊傷害加成比例（《光耀卡西米爾》+40%）。</summary>
+    public decimal UnconditionalFirstTurnAttackBonusFraction { get; init; }
 
     /// <summary>血量 ≤ 50% 時額外攻擊傷害加成比例（國王的延伸）。</summary>
     public decimal LowHpAttackBonusFraction { get; init; }
@@ -240,6 +243,7 @@ public sealed class CollectibleAggregate
 
     public decimal AttackBonusFraction { get; init; }
     public decimal FirstTurnAttackBonusFraction { get; init; }
+    public decimal UnconditionalFirstTurnAttackBonusFraction { get; init; }
     public decimal LowHpAttackBonusFraction { get; init; }
     public decimal AttackBonusPer100Gold { get; init; }
     public decimal AttackBonusPer100GoldCap { get; init; }
@@ -448,9 +452,13 @@ public sealed class CollectibleAggregate
             bonus += 0.10m;
         }
 
-        if (roundNumber == 1 && lowHp)
+        if (roundNumber == 1)
         {
-            bonus += FirstTurnAttackBonusFraction;
+            bonus += UnconditionalFirstTurnAttackBonusFraction;
+            if (lowHp)
+            {
+                bonus += FirstTurnAttackBonusFraction;
+            }
         }
 
         if (lowHp)
@@ -874,7 +882,7 @@ public static class CollectibleCatalog
             CollectibleCategory.Offense,
             "「記載著騎士競技場黃金時代的輝煌典籍，翻開扉頁便彷彿聽見衝鋒號角。」",
             "每場戰鬥第 1 回合所有攻擊傷害額外 +40%，且第 1 回合額外抽 2 張牌。",
-            new() { FirstTurnAttackBonusFraction = 0.40m, UnconditionalFirstTurnDrawBonus = 2 }),
+            new() { UnconditionalFirstTurnAttackBonusFraction = 0.40m, UnconditionalFirstTurnDrawBonus = 2 }),
         new(
             "embrace_of_laterano",
             "「聖城之擁」",
@@ -983,7 +991,7 @@ public static class CollectibleCatalog
 
         int ownedCount = 0;
         int kingCount = 0;
-        decimal atk = 0m, firstTurnAtk = 0m, lowHpAtk = 0m, goldAtk = 0m, goldAtkCap = 0m;
+        decimal atk = 0m, firstTurnAtk = 0m, uncondFirstTurnAtk = 0m, lowHpAtk = 0m, goldAtk = 0m, goldAtkCap = 0m;
         decimal allDmg = 0m, skillBoost = 0m, vsBlock = 0m, oldFan = 0m, perContract = 0m;
         decimal blk = 0m, goldBlk = 0m, goldBlkCap = 0m, shopMult = 1m, goldMult = 1m, healMult = 1m, restMult = 1m;
         int strPer3 = 0, startBlk = 0, turnBlk = 0, firstBlk = 0, firstAtkBlk = 0;
@@ -1020,6 +1028,7 @@ public static class CollectibleCatalog
             CollectibleEffectSpec e = def.Effects;
             atk += e.AttackBonusFraction;
             firstTurnAtk += e.FirstTurnAttackBonusFraction;
+            uncondFirstTurnAtk += e.UnconditionalFirstTurnAttackBonusFraction;
             lowHpAtk += e.LowHpAttackBonusFraction;
             goldAtk += e.AttackBonusPer100Gold;
             goldAtkCap += e.AttackBonusPer100GoldCap;
@@ -1116,6 +1125,7 @@ public static class CollectibleCatalog
             KingPieceCount = kingCount,
             AttackBonusFraction = atk,
             FirstTurnAttackBonusFraction = firstTurnAtk,
+            UnconditionalFirstTurnAttackBonusFraction = uncondFirstTurnAtk,
             LowHpAttackBonusFraction = lowHpAtk,
             AttackBonusPer100Gold = goldAtk,
             AttackBonusPer100GoldCap = goldAtkCap,
@@ -1294,7 +1304,10 @@ internal static class CollectibleRewardExecutor
             return;
         }
 
-        _ = GrantImmediateForPlayerAsync(runState, playerNetId, def, pickIndex, onCompleted);
+        ContractMultiplayerSync.EnqueueOrRunGrant(
+            runState,
+            $"collectible_reward:{playerNetId}:{def.Id}:{pickIndex}",
+            rs => GrantImmediateForPlayerAsync(rs, playerNetId, def, pickIndex, onCompleted));
     }
 
     private static async Task GrantImmediateForPlayerAsync(
@@ -1312,90 +1325,91 @@ internal static class CollectibleRewardExecutor
             return;
         }
 
-        ContractRewardExecutor.IsGrantingReward = true;
-        try
+        using (ContractRewardExecutor.BeginRewardGrantScope())
         {
-            int seed = HashCode.Combine(runState.Rng.StringSeed, "collectible_reward", def.Id, pickIndex, player.NetId);
-            var rng = new Random(seed);
-
-            if (reward.MaxHpBonus > 0)
+            try
             {
-                await CreatureCmd.GainMaxHp(player.Creature, reward.MaxHpBonus);
-            }
+                int seed = DeterministicHash.Combine(runState.Rng.StringSeed, "collectible_reward", def.Id, pickIndex, player.NetId);
+                var rng = new Random(seed);
 
-            if (reward.Gold > 0)
-            {
-                await PlayerCmd.GainGold(reward.Gold, player);
-            }
-
-            if (reward.HealPercent > 0m && player.Creature.IsAlive)
-            {
-                decimal healAmount = Math.Max(1m, DifficultyMath.RoundAwayFromZero(player.Creature.MaxHp * reward.HealPercent));
-                await CreatureCmd.Heal(player.Creature, healAmount);
-            }
-
-            if (reward.RandomUpgrades > 0)
-            {
-                var upgradable = player.Deck.Cards
-                    .Where(c => c.IsUpgradable)
-                    .OrderBy(c => c.Id.ToString(), StringComparer.Ordinal)
-                    .ToList();
-
-                int count = Math.Min(reward.RandomUpgrades, upgradable.Count);
-                for (int i = 0; i < count; i++)
+                if (reward.MaxHpBonus > 0)
                 {
-                    int idx = rng.Next(upgradable.Count);
-                    CardModel card = upgradable[idx];
-                    upgradable.RemoveAt(idx);
-                    CardCmd.Upgrade(card);
+                    await CreatureCmd.GainMaxHp(player.Creature, reward.MaxHpBonus);
                 }
-            }
 
-            if (reward.ChooseUpgrades > 0)
-            {
-                ulong localNetId = CollectibleSelectionOverlay.ResolveLocalPlayerNetId(runState);
-                if (playerNetId == localNetId)
+                if (reward.Gold > 0)
                 {
-                    int upgradableCount = player.Deck.Cards.Count(c => c.IsUpgradable);
-                    if (upgradableCount > 0)
-                    {
-                        int pickLimit = Math.Min(reward.ChooseUpgrades, upgradableCount);
-                        var prefs = new CardSelectorPrefs(CardSelectorPrefs.UpgradeSelectionPrompt, pickLimit);
-                        IEnumerable<CardModel> picked = await CardSelectCmd.FromDeckForUpgrade(player, prefs);
-                        var chosenCards = picked.ToList();
-                        if (chosenCards.Count > 0)
-                        {
-                            CardCmd.Upgrade(chosenCards, CardPreviewStyle.HorizontalLayout);
-                            IReadOnlyList<CardModel> deckCards = player.Deck.Cards;
-                            foreach (CardModel card in chosenCards)
-                            {
-                                int deckIdx = -1;
-                                for (int i = 0; i < deckCards.Count; i++)
-                                {
-                                    if (ReferenceEquals(deckCards[i], card))
-                                    {
-                                        deckIdx = i;
-                                        break;
-                                    }
-                                }
+                    await PlayerCmd.GainGold(reward.Gold, player);
+                }
 
-                                ContractMultiplayerSync.SyncChosenCardUpgrade(runState, player.NetId, deckIdx, card.Id.ToString());
+                if (reward.HealPercent > 0m && player.Creature.IsAlive)
+                {
+                    decimal healAmount = Math.Max(1m, DifficultyMath.RoundAwayFromZero(player.Creature.MaxHp * reward.HealPercent));
+                    await CreatureCmd.Heal(player.Creature, healAmount);
+                }
+
+                if (reward.RandomUpgrades > 0)
+                {
+                    var upgradable = player.Deck.Cards
+                        .Where(c => c.IsUpgradable)
+                        .OrderBy(c => c.Id.ToString(), StringComparer.Ordinal)
+                        .ToList();
+
+                    int count = Math.Min(reward.RandomUpgrades, upgradable.Count);
+                    for (int i = 0; i < count; i++)
+                    {
+                        int idx = rng.Next(upgradable.Count);
+                        CardModel card = upgradable[idx];
+                        upgradable.RemoveAt(idx);
+                        CardCmd.Upgrade(card);
+                    }
+                }
+
+                if (reward.ChooseUpgrades > 0)
+                {
+                    ulong localNetId = CollectibleSelectionOverlay.ResolveLocalPlayerNetId(runState);
+                    if (playerNetId == localNetId)
+                    {
+                        int upgradableCount = player.Deck.Cards.Count(c => c.IsUpgradable);
+                        if (upgradableCount > 0)
+                        {
+                            int pickLimit = Math.Min(reward.ChooseUpgrades, upgradableCount);
+                            var prefs = new CardSelectorPrefs(CardSelectorPrefs.UpgradeSelectionPrompt, pickLimit);
+                            IEnumerable<CardModel> picked = await CardSelectCmd.FromDeckForUpgrade(player, prefs);
+                            var chosenCards = picked.ToList();
+                            if (chosenCards.Count > 0)
+                            {
+                                CardCmd.Upgrade(chosenCards, CardPreviewStyle.HorizontalLayout);
+                                IReadOnlyList<CardModel> deckCards = player.Deck.Cards;
+                                foreach (CardModel card in chosenCards)
+                                {
+                                    int deckIdx = -1;
+                                    for (int i = 0; i < deckCards.Count; i++)
+                                    {
+                                        if (ReferenceEquals(deckCards[i], card))
+                                        {
+                                            deckIdx = i;
+                                            break;
+                                        }
+                                    }
+
+                                    ContractMultiplayerSync.SyncChosenCardUpgrade(runState, player.NetId, deckIdx, card.Id.ToString());
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            Entry.Logger.Info($"[{Entry.ModId}] Granted collectible reward '{def.Id}' to player {playerNetId}: {reward.FormatSummary()}");
-        }
-        catch (Exception ex)
-        {
-            Entry.Logger.Warn($"[{Entry.ModId}] Failed to grant collectible reward '{def.Id}': {ex.Message}");
-        }
-        finally
-        {
-            ContractRewardExecutor.IsGrantingReward = false;
-            onCompleted?.Invoke();
+                Entry.Logger.Info($"[{Entry.ModId}] Granted collectible reward '{def.Id}' to player {playerNetId}: {reward.FormatSummary()}");
+            }
+            catch (Exception ex)
+            {
+                Entry.Logger.Warn($"[{Entry.ModId}] Failed to grant collectible reward '{def.Id}': {ex.Message}");
+            }
+            finally
+            {
+                onCompleted?.Invoke();
+            }
         }
     }
 }

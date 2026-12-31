@@ -75,7 +75,10 @@ public static class SamiBossVfx
         {
             SfxCmd.Play(eventPath, volume);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] SamiBossVfx.PlaySfx('{eventPath}') failed: {ex.Message}");
+        }
     }
 
     // =====================================================================
@@ -1065,6 +1068,9 @@ public static class SamiBossVfx
         {
             NCombatRoom.Instance?.PlaySplashVfx(target, color);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] SamiBossVfx.TryPlaySplash failed: {ex.Message}");
+        }
     }
 }

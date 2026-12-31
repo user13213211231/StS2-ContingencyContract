@@ -95,8 +95,14 @@ public sealed class SamiRunState
     /// <summary>於地圖路徑上已烙印的密文板宣告（key = "col,row"，value = 宣告效果代碼清單，如 "totem_r_e1_syn"）。</summary>
     public Dictionary<string, List<string>> DeclaredMapNodes { get; set; } = new(StringComparer.Ordinal);
 
-    /// <summary>趨同性消耗已對每位玩家扣除的最大生命上限（供坍縮值降低時 1:1 回補）。</summary>
+    /// <summary>趨同性消耗已對每位玩家扣除的最大生命上限（歷史相容欄位；實際回補以 ConvergenceActualLossByPlayer 為準）。</summary>
     public int ConvergenceAppliedMaxHpLoss { get; set; }
+
+    /// <summary>趨同性消耗對每位玩家「實際」扣除的最大生命上限（PlayerNetId 字串 -> 實際已扣值，防止保底 10 時歸還倒賺上限）。</summary>
+    public Dictionary<string, int> ConvergenceActualLossByPlayer { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>密文板「憧憬」戰勝金幣 ×2 緩衝旗標：戰勝當下扣減密文次數後保留至進入下一房間前，確保戰利品畫面領金確實翻倍。</summary>
+    public bool LongingGoldDoublePending { get; set; }
 
     /// <summary>隊伍持有的密文板 ID 清單（最多 8 塊）。</summary>
     public List<string> OwnedFoldartals { get; set; } = [];
@@ -133,6 +139,9 @@ public sealed class SamiRunState
         LastCollapseFloorProcessed = Math.Max(0, LastCollapseFloorProcessed);
         LastCollapseActProcessed = Math.Max(0, LastCollapseActProcessed);
         ConvergenceAppliedMaxHpLoss = Math.Max(0, ConvergenceAppliedMaxHpLoss);
+        ConvergenceActualLossByPlayer = (ConvergenceActualLossByPlayer ?? new Dictionary<string, int>(StringComparer.Ordinal))
+            .Where(kv => !string.IsNullOrWhiteSpace(kv.Key) && kv.Value > 0)
+            .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
 
         ActiveParadigms = (ActiveParadigms ?? new Dictionary<string, int>(StringComparer.Ordinal))
             .Where(kv => SamiDlcCatalog.TryGetParadigm(kv.Key, out _) && kv.Value >= 1)
@@ -194,6 +203,8 @@ public sealed class SamiRunState
             DominionMapCoords = [.. DominionMapCoords],
             DeclaredMapNodes = DeclaredMapNodes.ToDictionary(kv => kv.Key, kv => new List<string>(kv.Value), StringComparer.Ordinal),
             ConvergenceAppliedMaxHpLoss = ConvergenceAppliedMaxHpLoss,
+            ConvergenceActualLossByPlayer = new Dictionary<string, int>(ConvergenceActualLossByPlayer, StringComparer.Ordinal),
+            LongingGoldDoublePending = LongingGoldDoublePending,
             OwnedFoldartals = [.. OwnedFoldartals],
             ActiveFoldartalBuffCharges = new Dictionary<string, int>(ActiveFoldartalBuffCharges, StringComparer.Ordinal),
             SignedAlterFamilyIds = [.. SignedAlterFamilyIds],
@@ -511,6 +522,44 @@ public static class SamiCollapseEngine
         return stacks * (lv >= 2 ? 7 : 4);
     }
 
+    /// <summary>
+    /// 計算單一玩家在「趨同性消耗／缺失」下的實際最大生命調整：
+    /// 扣除時尊重最低下限（max(10, currentMaxHp/5)）並只記錄實際扣除額；回補時絕不超過曾實際扣除的總額。
+    /// </summary>
+    public static (int NextMaxHp, int NewActualLoss, int AppliedMaxHpChange) ComputeConvergenceHpAdjustment(
+        int currentMaxHp,
+        int currentActualLoss,
+        int desiredTotalLoss)
+    {
+        int safeActual = Math.Max(0, currentActualLoss);
+        int safeDesired = Math.Max(0, desiredTotalLoss);
+        int diff = safeDesired - safeActual;
+        if (diff == 0 || currentMaxHp <= 0)
+        {
+            return (currentMaxHp, safeActual, 0);
+        }
+
+        if (diff > 0)
+        {
+            int minFloor = Math.Max(10, currentMaxHp / 5);
+            int nextMax = Math.Max(minFloor, currentMaxHp - diff);
+            // 若原最大生命本身已低於 minFloor，不可反向加血
+            if (nextMax > currentMaxHp)
+            {
+                nextMax = currentMaxHp;
+            }
+
+            int actualDeducted = currentMaxHp - nextMax;
+            return (nextMax, safeActual + actualDeducted, -actualDeducted);
+        }
+        else
+        {
+            int actualRestored = Math.Min(safeActual, -diff);
+            int nextMax = currentMaxHp + actualRestored;
+            return (nextMax, safeActual - actualRestored, actualRestored);
+        }
+    }
+
     public static void InitializeForNewRun(SamiRunState sami)
     {
         sami.Enabled = true;
@@ -526,6 +575,8 @@ public static class SamiCollapseEngine
         sami.DominionMapCoords.Clear();
         sami.DeclaredMapNodes.Clear();
         sami.ConvergenceAppliedMaxHpLoss = 0;
+        sami.ConvergenceActualLossByPlayer.Clear();
+        sami.LongingGoldDoublePending = false;
         sami.ActiveFoldartalBuffCharges.Clear();
         // 開局贈送 1 組新手密文板（萬能「到來」＋ 藍色「巡視」），讓玩家一開局就能體驗協語降坍縮！
         if (sami.OwnedFoldartals.Count == 0)
@@ -621,8 +672,13 @@ public static class SamiCollapseEngine
         return new SamiCollapseTransition(oldVal, newVal, oldLv, newLv, changedId, changedLv, wasDeepened, wasRemoved);
     }
 
-    public static int GetTotalParadigmLevels(SamiRunState sami) =>
-        sami.ActiveParadigms.Values.Sum();
+    public static int GetTotalParadigmLevels(SamiRunState sami)
+    {
+        int sum = 0;
+        if (sami?.ActiveParadigms == null || sami.ActiveParadigms.Count == 0) return 0;
+        foreach (int lv in sami.ActiveParadigms.Values) sum += lv;
+        return sum;
+    }
 
     /// <summary>
     /// 記錄戰鬥中一次玩家破甲損血；達門檻時自動推進坍縮值 +1。
@@ -896,9 +952,18 @@ public static class SamiCollapseEngine
             transition);
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> SynKeyCache = new(StringComparer.Ordinal);
+
     public static bool HasActiveFoldartalEffect(SamiRunState sami, string baseEffectId, out bool hasSynergy)
     {
-        hasSynergy = sami.ActiveFoldartalBuffCharges.TryGetValue($"{baseEffectId}_syn", out int synC) && synC > 0;
+        if (sami?.ActiveFoldartalBuffCharges == null || sami.ActiveFoldartalBuffCharges.Count == 0)
+        {
+            hasSynergy = false;
+            return false;
+        }
+
+        string synKey = SynKeyCache.GetOrAdd(baseEffectId, static id => id + "_syn");
+        hasSynergy = sami.ActiveFoldartalBuffCharges.TryGetValue(synKey, out int synC) && synC > 0;
         bool hasNormal = sami.ActiveFoldartalBuffCharges.TryGetValue(baseEffectId, out int normC) && normC > 0;
         return hasSynergy || hasNormal;
     }

@@ -367,6 +367,19 @@ public static class DifficultyMath
         Math.Round(value, 0, MidpointRounding.AwayFromZero);
 
     /// <summary>
+    /// 套用抽牌減少懲罰並保留下限保底：若原抽牌數本身已低於或等於保底值，維持原值絕不反向加抽。
+    /// </summary>
+    public static decimal ApplyDrawPenaltyWithFloor(decimal currentDraw, int penalty, decimal floor)
+    {
+        if (penalty <= 0 || currentDraw <= floor)
+        {
+            return currentDraw;
+        }
+
+        return Math.Max(floor, currentDraw - penalty);
+    }
+
+    /// <summary>
     /// 敵方每回合護甲逐回合衰減倍率：第 1 次生效（activeTurnIndex = 0）為 100%，
     /// 之後每回合衰減 20%，最低維持 20%（100% → 80% → 60% → 40% → 20%）。
     /// </summary>

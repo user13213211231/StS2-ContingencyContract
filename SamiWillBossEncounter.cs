@@ -433,7 +433,10 @@ void fragment() {
                 cNode.ZIndex = slot == 0 ? bossNode.ZIndex + 2 : Math.Max(0, bossNode.ZIndex - 1);
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] PositionIceCrystalNodes failed: {ex.Message}");
+        }
     }
 
     protected override MonsterMoveStateMachine GenerateMoveStateMachine()
@@ -863,6 +866,9 @@ internal static class SamiBossExcludeFromNormalActPoolPatch
 [HarmonyPatch(typeof(RunManager), nameof(RunManager.EnterNextAct))]
 internal static class SamiEndingBossInterceptPatch
 {
+    private static readonly System.Reflection.FieldInfo? LastTransitioningActIndexField =
+        AccessTools.Field(typeof(ActChangeSynchronizer), "_lastTransitioningActIndex");
+
     private static bool Prefix(RunManager __instance, ref Task __result)
     {
         RunState? runState = __instance.DebugOnlyGetState();
@@ -899,8 +905,7 @@ internal static class SamiEndingBossInterceptPatch
 
         try
         {
-            AccessTools.Field(typeof(ActChangeSynchronizer), "_lastTransitioningActIndex")
-                ?.SetValue(__instance.ActChangeSynchronizer, -1);
+            LastTransitioningActIndexField?.SetValue(__instance.ActChangeSynchronizer, -1);
         }
         catch (Exception ex)
         {
@@ -922,14 +927,31 @@ public static class SamiEndingBossOverlay
     private static Control? _activeOverlay;
     private static bool _enteringBoss;
 
-    public static void CloseActive()
+    private static bool _preEndingHealAppliedLocally;
+
+    public static void CloseActive(bool resetLaunchState = true)
     {
         if (_activeOverlay != null && GodotObject.IsInstanceValid(_activeOverlay))
         {
             _activeOverlay.QueueFree();
         }
         _activeOverlay = null;
-        _enteringBoss = false;
+        if (resetLaunchState)
+        {
+            _enteringBoss = false;
+            _preEndingHealAppliedLocally = false;
+        }
+    }
+
+    internal static void EnsurePreEndingHealAppliedLocally(RunState runState)
+    {
+        if (_preEndingHealAppliedLocally)
+        {
+            return;
+        }
+
+        _preEndingHealAppliedLocally = true;
+        _ = GrantPreEndingHealAsync(runState);
     }
 
     public static void OpenPreBossScreen(RunState runState)
@@ -950,14 +972,24 @@ public static class SamiEndingBossOverlay
             Entry.ContractState.Modify(runState, s =>
             {
                 s.Sami.EndingBossSuppliesGranted = true;
-                int seed = HashCode.Combine(runState.Rng.StringSeed, "sami_ending_supply", s.Sami.CollapseValue);
+                int seed = DeterministicHash.Combine(runState.Rng.StringSeed, "sami_ending_supply", s.Sami.CollapseValue);
                 SamiCollapseEngine.GrantRandomFoldartal(s.Sami, seed ^ 0x1111);
                 SamiCollapseEngine.GrantRandomFoldartal(s.Sami, seed ^ 0x2222);
             });
             ContractMultiplayerSync.BroadcastFromHost(Entry.GetOrCreateContractState(runState));
-            _ = GrantPreEndingHealAsync(runState);
+            if (runState.Players.Count > 1)
+            {
+                ulong localNetId = CollectibleSelectionOverlay.ResolveLocalPlayerNetId(runState);
+                ContractMultiplayerSync.SendAbyssBossSync(localNetId, "sami_ending_heal", string.Empty, string.Empty);
+            }
+            EnsurePreEndingHealAppliedLocally(runState);
             DifficultyHudPanel.RefreshActive();
             SamiHudWidget.RefreshActive();
+        }
+        else if (!Entry.IsAuthoritativeHost() && st.Sami.EndingBossSuppliesGranted)
+        {
+            // 若隊友較晚開啟補給畫面且房主已發放補給，補齊本機 35% 回血同步（具單局冪等保護）
+            EnsurePreEndingHealAppliedLocally(runState);
         }
 
         var backdrop = new ColorRect
@@ -1114,30 +1146,28 @@ public static class SamiEndingBossOverlay
 
     private static async Task GrantPreEndingHealAsync(RunState runState)
     {
-        ContractRewardExecutor.IsGrantingReward = true;
-        try
+        using (ContractRewardExecutor.BeginRewardGrantScope())
         {
-            foreach (Player p in runState.Players)
+            try
             {
-                if (p.Creature == null) continue;
-                int healAmt = Math.Max(1, (int)DifficultyMath.RoundAwayFromZero(p.Creature.MaxHp * 0.35m));
-                if (!p.Creature.IsAlive)
+                foreach (Player p in runState.Players)
                 {
-                    p.Creature.SetCurrentHpInternal(Math.Min(p.Creature.MaxHp, healAmt));
-                }
-                else
-                {
-                    await CreatureCmd.Heal(p.Creature, healAmt);
+                    if (p.Creature == null) continue;
+                    int healAmt = Math.Max(1, (int)DifficultyMath.RoundAwayFromZero(p.Creature.MaxHp * 0.35m));
+                    if (!p.Creature.IsAlive)
+                    {
+                        p.Creature.SetCurrentHpInternal(Math.Min(p.Creature.MaxHp, healAmt));
+                    }
+                    else
+                    {
+                        await CreatureCmd.Heal(p.Creature, healAmt);
+                    }
                 }
             }
-        }
-        catch (Exception ex)
-        {
-            Entry.Logger.Warn($"[{Entry.ModId}] GrantPreEndingHealAsync failed: {ex.Message}");
-        }
-        finally
-        {
-            ContractRewardExecutor.IsGrantingReward = false;
+            catch (Exception ex)
+            {
+                Entry.Logger.Warn($"[{Entry.ModId}] GrantPreEndingHealAsync failed: {ex.Message}");
+            }
         }
     }
 
@@ -1169,6 +1199,7 @@ public static class SamiEndingBossOverlay
 
         if (openOverlayFirst)
         {
+            _preEndingHealAppliedLocally = false;
             Entry.ContractState.Modify(runState, s => s.Sami.EndingBossSuppliesGranted = false);
             OpenPreBossScreen(runState);
             return;
@@ -1188,7 +1219,7 @@ public static class SamiEndingBossOverlay
         if (_enteringBoss) return;
         _enteringBoss = true;
 
-        CloseActive();
+        CloseActive(resetLaunchState: false);
         SamiFoldartalOverlay.CloseActive();
         ContractSelectionOverlay.CloseActive();
         CollectibleSelectionOverlay.CloseActive();
@@ -1298,12 +1329,14 @@ internal sealed class SamiBossConsoleCmd : AbstractConsoleCmd
 [HarmonyPatch(typeof(DevConsole), MethodType.Constructor, [typeof(bool)])]
 internal static class SamiBossConsoleRegistrationPatch
 {
+    private static readonly System.Reflection.MethodInfo? RegisterCommandMethod =
+        AccessTools.Method(typeof(DevConsole), "RegisterCommand");
+
     private static void Postfix(DevConsole __instance)
     {
         try
         {
-            AccessTools.Method(typeof(DevConsole), "RegisterCommand")
-                ?.Invoke(__instance, [new SamiBossConsoleCmd()]);
+            RegisterCommandMethod?.Invoke(__instance, [new SamiBossConsoleCmd()]);
         }
         catch (Exception ex)
         {

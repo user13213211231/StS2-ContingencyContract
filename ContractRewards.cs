@@ -42,7 +42,32 @@ public sealed record ContractSignupReward
 /// </summary>
 internal static class ContractRewardExecutor
 {
-    public static bool IsGrantingReward { get; internal set; }
+    private static int _grantingRewardDepth;
+
+    /// <summary>
+    /// 參考計數的獎勵發放狀態：支援多段非同步獎勵重疊，確保直到最後一段結束前皆免除金幣／治療懲罰。
+    /// </summary>
+    public static bool IsGrantingReward => Volatile.Read(ref _grantingRewardDepth) > 0;
+
+    public static IDisposable BeginRewardGrantScope() => new RewardGrantScope();
+
+    private sealed class RewardGrantScope : IDisposable
+    {
+        private int _disposed;
+
+        public RewardGrantScope()
+        {
+            Interlocked.Increment(ref _grantingRewardDepth);
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                Interlocked.Decrement(ref _grantingRewardDepth);
+            }
+        }
+    }
 
     public static void GrantFireAndForget(RunState runState, ContractDefinition def, int milestone)
     {
@@ -51,7 +76,10 @@ internal static class ContractRewardExecutor
             return;
         }
 
-        _ = GrantAsync(runState, def, milestone);
+        ContractMultiplayerSync.EnqueueOrRunGrant(
+            runState,
+            $"apex_reward:{def.Id}:{milestone}",
+            rs => GrantAsync(rs, def, milestone));
     }
 
     public static async Task GrantAsync(RunState runState, ContractDefinition def, int milestone)
@@ -62,79 +90,77 @@ internal static class ContractRewardExecutor
             return;
         }
 
-        IsGrantingReward = true;
-        try
+        using (BeginRewardGrantScope())
         {
-            var players = runState.Players
-                .Where(p => p.Creature != null && p.Creature.IsAlive)
-                .OrderBy(p => p.NetId)
-                .ToList();
-
-            foreach (Player player in players)
+            try
             {
-                int seed = HashCode.Combine(runState.Rng.StringSeed, def.Id, milestone, player.NetId);
-                var rng = new Random(seed);
+                var players = runState.Players
+                    .Where(p => p.Creature != null && p.Creature.IsAlive)
+                    .OrderBy(p => p.NetId)
+                    .ToList();
 
-                if (reward.MaxHpBonus > 0)
+                foreach (Player player in players)
                 {
-                    await CreatureCmd.GainMaxHp(player.Creature, reward.MaxHpBonus);
-                }
+                    int seed = DeterministicHash.Combine(runState.Rng.StringSeed, def.Id, milestone, player.NetId);
+                    var rng = new Random(seed);
 
-                if (reward.HealPercent > 0m)
-                {
-                    decimal healAmount = Math.Max(
-                        1m,
-                        DifficultyMath.RoundAwayFromZero(player.Creature.MaxHp * reward.HealPercent));
-                    await CreatureCmd.Heal(player.Creature, healAmount);
-                }
-
-                if (reward.Gold > 0)
-                {
-                    await PlayerCmd.GainGold(reward.Gold, player);
-                }
-
-                if (reward.RandomUpgrades > 0)
-                {
-                    var upgradable = player.Deck.Cards
-                        .Where(c => c.IsUpgradable)
-                        .ToList();
-
-                    var picked = new List<CardModel>();
-                    for (int i = 0; i < reward.RandomUpgrades && upgradable.Count > 0; i++)
+                    if (reward.MaxHpBonus > 0)
                     {
-                        int idx = rng.Next(upgradable.Count);
-                        picked.Add(upgradable[idx]);
-                        upgradable.RemoveAt(idx);
+                        await CreatureCmd.GainMaxHp(player.Creature, reward.MaxHpBonus);
                     }
 
-                    if (picked.Count > 0)
+                    if (reward.HealPercent > 0m)
                     {
-                        CardCmd.Upgrade(picked, CardPreviewStyle.HorizontalLayout);
+                        decimal healAmount = Math.Max(
+                            1m,
+                            DifficultyMath.RoundAwayFromZero(player.Creature.MaxHp * reward.HealPercent));
+                        await CreatureCmd.Heal(player.Creature, healAmount);
+                    }
+
+                    if (reward.Gold > 0)
+                    {
+                        await PlayerCmd.GainGold(reward.Gold, player);
+                    }
+
+                    if (reward.RandomUpgrades > 0)
+                    {
+                        var upgradable = player.Deck.Cards
+                            .Where(c => c.IsUpgradable)
+                            .ToList();
+
+                        var picked = new List<CardModel>();
+                        for (int i = 0; i < reward.RandomUpgrades && upgradable.Count > 0; i++)
+                        {
+                            int idx = rng.Next(upgradable.Count);
+                            picked.Add(upgradable[idx]);
+                            upgradable.RemoveAt(idx);
+                        }
+
+                        if (picked.Count > 0)
+                        {
+                            CardCmd.Upgrade(picked, CardPreviewStyle.HorizontalLayout);
+                        }
+                    }
+
+                    if (reward.RandomRelics > 0)
+                    {
+                        for (int i = 0; i < reward.RandomRelics; i++)
+                        {
+                            RelicRarity rarity = RollDeterministicRarity(rng);
+                            RelicModel canonical = RelicFactory.PullNextRelicFromFront(player, rarity);
+                            RelicModel mutable = canonical.ToMutable();
+                            await RelicCmd.Obtain(mutable, player);
+                        }
                     }
                 }
 
-                if (reward.RandomRelics > 0)
-                {
-                    for (int i = 0; i < reward.RandomRelics; i++)
-                    {
-                        RelicRarity rarity = RollDeterministicRarity(rng);
-                        RelicModel canonical = RelicFactory.PullNextRelicFromFront(player, rarity);
-                        RelicModel mutable = canonical.ToMutable();
-                        await RelicCmd.Obtain(mutable, player);
-                    }
-                }
+                Entry.Logger.Info(
+                    $"[{Entry.ModId}] Granted Apex signup reward for {def.Id} ({reward.FormatSummary()}) to {players.Count} player(s).");
             }
-
-            Entry.Logger.Info(
-                $"[{Entry.ModId}] Granted Apex signup reward for {def.Id} ({reward.FormatSummary()}) to {players.Count} player(s).");
-        }
-        catch (Exception ex)
-        {
-            Entry.Logger.Warn($"[{Entry.ModId}] Failed granting signup reward for {def.Id}: {ex.Message}");
-        }
-        finally
-        {
-            IsGrantingReward = false;
+            catch (Exception ex)
+            {
+                Entry.Logger.Warn($"[{Entry.ModId}] Failed granting signup reward for {def.Id}: {ex.Message}");
+            }
         }
     }
 

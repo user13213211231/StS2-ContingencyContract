@@ -280,6 +280,16 @@ public sealed class Layer4_MonteCarloAndBalanceReportTests
         string colJson = JsonSerializer.Serialize(collectibles, jsonOpts);
 
         string html = File.ReadAllText(htmlPath, Encoding.UTF8);
+        // 同步單一版本號來源（Entry.Version）至離線圖鑑標題、徽章與狀態欄（保留歷史 PRTS 條目原始版號）
+        string curVer = $"v{Entry.Version}";
+        html = Regex.Replace(html, @"(<title>危機合約：尖塔行動 )v\d+\.\d+\.\d+", $"$1{curVer}");
+        html = Regex.Replace(html, @"(CONTINGENCY CONTRACT: SPIRE // )v\d+\.\d+\.\d+", $"$1{curVer}");
+        html = Regex.Replace(html, @"(模組詞條圖鑑 \()v\d+\.\d+\.\d+(\))", $"$1{curVer}$2");
+        html = Regex.Replace(html, @"(<div class=""k"">)v\d+\.\d+\.\d+( 已收錄</div>)", $"$1{curVer}$2");
+        html = Regex.Replace(html, @"(✅ 已實作 )v\d+\.\d+\.\d+(</button>)", $"$1{curVer}$2");
+        html = Regex.Replace(html, @"(<th>)v\d+\.\d+\.\d+( 狀態</th>)", $"$1{curVer}$2");
+        html = Regex.Replace(html, @"(【危機合約：尖塔行動 )v\d+\.\d+\.\d+( 模擬配裝】)", $"$1{curVer}$2");
+
         html = Regex.Replace(
             html,
             @"// __AUTO_LIVE_CONTRACTS_START__[\s\S]*?// __AUTO_LIVE_CONTRACTS_END__",

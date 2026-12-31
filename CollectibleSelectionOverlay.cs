@@ -50,6 +50,12 @@ public static class CollectibleSelectionOverlay
             return;
         }
 
+        // 多人戰鬥進行中延後至戰後結算畫面才彈出藏品三選一，避免非同步 RelicCmd.Obtain 與出牌 Checksum 競態掉線
+        if (ContractMultiplayerSync.IsInMultiplayerCombat(runState))
+        {
+            return;
+        }
+
         ulong localNetId = ResolveLocalPlayerNetId(runState);
         if (localNetId == 0 && runState.Players.Count == 0)
         {
@@ -70,7 +76,7 @@ public static class CollectibleSelectionOverlay
             ? c
             : owned.Count;
 
-        int seed = HashCode.Combine(runState.Rng.StringSeed, "collectible_offer", localNetId, pickIndex);
+        int seed = DeterministicHash.Combine(runState.Rng.StringSeed, "collectible_offer", localNetId, pickIndex);
         var rng = new Random(seed);
         List<string> offerIds = CollectibleCatalog.RollOffers(owned, rng, 3, state.Sami.Enabled);
         if (offerIds.Count == 0)

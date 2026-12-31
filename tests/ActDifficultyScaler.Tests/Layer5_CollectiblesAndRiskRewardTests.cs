@@ -250,7 +250,8 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
         };
         var state = new ContractRunState
         {
-            SelectedTagIds = ["enemy_enrage_2", "corrosive_gas_3", "deflection_field_2"]
+            SelectedTagIds = ["enemy_enrage_2", "corrosive_gas_3", "deflection_field_2"],
+            BonusCollectiblePicks = 6
         };
         ulong p1 = 999UL;
         state.TryRecordPlayerCollectible(p1, "crown_of_kings");
@@ -313,7 +314,8 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
         {
             NormalCombatWins = 14,
             EliteCombatWins = 4,
-            BossCombatWins = 2
+            BossCombatWins = 2,
+            BonusCollectiblePicks = 3
         };
         ulong pid = 777UL;
         state.TryRecordPlayerCollectible(pid, "survivor_contract");
@@ -799,7 +801,7 @@ public sealed class Layer5_CollectiblesAndRiskRewardTests
         Assert.Equal(4, agg.ExhaustRandomDamage);
         Assert.Equal(24, agg.GetEffectiveCombatStartBlock(80, 80, currentGold: 900)); // 上限 24
         Assert.Equal(12, agg.GetEffectiveCombatStartBlock(80, 80, currentGold: 350)); // 3×4=12
-        Assert.Equal(0.40m, agg.FirstTurnAttackBonusFraction);
+        Assert.Equal(0.40m, agg.UnconditionalFirstTurnAttackBonusFraction);
         Assert.Equal(2, agg.UnconditionalFirstTurnDrawBonus);
         Assert.Equal(1, agg.FirstTwoPowersArtifact);
         Assert.Equal(8, agg.FirstTwoPowersBlock);
