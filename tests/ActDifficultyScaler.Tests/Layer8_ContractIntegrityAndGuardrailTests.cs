@@ -258,6 +258,10 @@ public sealed class Layer8_ContractIntegrityAndGuardrailTests
 
         string samiCode = File.ReadAllText(Path.Combine(RepoRoot, "SamiWillBossEncounter.cs"));
         Assert.Contains("CloseActive(resetLaunchState: false);", samiCode, StringComparison.Ordinal);
+
+        // 薩米的意志 Boss 遭遇戰必須維持 ShouldGiveRewards => true，否則戰勝後會走 ProceedWithoutRewards 只開地圖而不進勝利結算
+        Assert.DoesNotContain("public override bool ShouldGiveRewards => false;", samiCode, StringComparison.Ordinal);
+        Assert.Contains("public override bool ShouldGiveRewards => true;", samiCode, StringComparison.Ordinal);
     }
 
     [Fact]

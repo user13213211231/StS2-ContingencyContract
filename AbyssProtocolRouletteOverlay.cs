@@ -1144,6 +1144,9 @@ public static class AbyssProtocolRouletteOverlay
             EncounterModel mutableBoss = (EncounterModel)canonicalBoss.ToMutable();
             await rm.EnterRoomDebug(RoomType.Boss, MapPointType.Boss, mutableBoss, showTransition: true);
 
+            // 重置切幕同步器索引，確保多人隊友擊敗第 3 Boss 後按繼續能正常進入下一階段（薩米終局或通關結算）
+            SamiEndingBossInterceptPatch.ResetActTransitionIndex(rm);
+
             DifficultyHudPanel.RefreshActive();
             Entry.Logger.Info($"[{Entry.ModId}] Entered Abyss Protocol 3rd Boss encounter: {canonicalBoss.Id}");
         }

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>危機合約：尖塔行動 v0.17.2 — 戰術詞條圖鑑＆集成戰略藏品庫（離線版）</title>
+  <title>危機合約：尖塔行動 v0.17.3 — 戰術詞條圖鑑＆集成戰略藏品庫（離線版）</title>
   <style>
     :root {
       --bg: #08090d; --panel: #101218; --card: #151822; --slot: #0d0f15; --border: #2a2f3d;
@@ -143,13 +143,13 @@
         <div class="brand">
           <img id="brand-emblem" alt="Emblem" />
           <div>
-            <div class="code-tag">CONTINGENCY CONTRACT: SPIRE // v0.17.2 · 72 TAGS · 52 ARKNIGHTS COLLECTIBLES · PLAYER STATS</div>
+            <div class="code-tag">CONTINGENCY CONTRACT: SPIRE // v0.17.3 · 72 TAGS · 52 ARKNIGHTS COLLECTIBLES · PLAYER STATS</div>
             <h1>危機合約：尖塔行動 — 詞條圖鑑＆集成戰略藏品庫</h1>
             <p class="subtitle">整合現行模組 72 個「風險與收益並存」詞條家族（139 階・含銀凇 DLC）、52 件《明日方舟》集成戰略經典藏品（官方高解析圖示）、玩家戰術總數值面板、6 項支援合約與多人同屏投票規則。</p>
           </div>
         </div>
         <div class="main-switch">
-          <button id="sw-mod" class="switch-btn on-gold" onclick="setMainView('mod')">模組詞條圖鑑 (v0.17.2)</button>
+          <button id="sw-mod" class="switch-btn on-gold" onclick="setMainView('mod')">模組詞條圖鑑 (v0.17.3)</button>
           <button id="sw-col" class="switch-btn" onclick="setMainView('col')">👑 集成戰略藏品 (36)</button>
           <button id="sw-prts" class="switch-btn" onclick="setMainView('prts')">PRTS 原作＆尖滅測試參考</button>
         </div>
@@ -245,7 +245,7 @@
           <div class="stats">
             <div class="stat-box"><div class="k">尖滅測試指標</div><div id="p-st-po" class="v" style="color:var(--crimson-b)">0</div></div>
             <div class="stat-box"><div class="k">候選未實作</div><div id="p-st-idea" class="v" style="color:var(--green)">0</div></div>
-            <div class="stat-box"><div class="k">v0.17.2 已收錄</div><div id="p-st-done" class="v" style="color:var(--gold-b)">0</div></div>
+            <div class="stat-box"><div class="k">v0.17.3 已收錄</div><div id="p-st-done" class="v" style="color:var(--gold-b)">0</div></div>
           </div>
         </div>
       </section>
@@ -254,7 +254,7 @@
         <input id="prts-search" class="search-input" type="text" placeholder="搜尋方舟原名、尖滅場地（哥倫比亞／沙灘／13區）、傳令兵、動力裝甲、穿甲、無冑盟..." />
         <button id="ps-all" class="btn btn-gold" onclick="setPrtsStatus('all')">全部狀態</button>
         <button id="ps-idea" class="btn" onclick="setPrtsStatus('idea')">💡 只看候選靈感</button>
-        <button id="ps-done" class="btn" onclick="setPrtsStatus('done')">✅ 已實作 v0.17.2</button>
+        <button id="ps-done" class="btn" onclick="setPrtsStatus('done')">✅ 已實作 v0.17.3</button>
       </div>
       <div id="prts-tabs" class="tabs"></div>
       <div class="meta-row"><span id="prts-count"></span><span>資料來源：PRTS Wiki（危機合約 ＆ 特別行動「尖滅測試作戰」）</span></div>
@@ -266,7 +266,7 @@
               <th>方舟詞條原名 / 出處</th>
               <th>分類 / 等級</th>
               <th>《明日方舟》原作效果（PRTS）</th>
-              <th>v0.17.2 狀態</th>
+              <th>v0.17.3 狀態</th>
               <th>《殺戮尖塔 2》可破解機制建議 / 備註</th>
             </tr>
           </thead>
@@ -1281,7 +1281,7 @@ document.getElementById('btn-cp').addEventListener('click', () => { state.onlyCp
 document.getElementById('btn-sel').addEventListener('click', () => { state.onlySel = !state.onlySel; renderAll(); });
 document.getElementById('btn-clear').addEventListener('click', () => { state.selected.clear(); state.supports.clear(); renderAll(); });
 document.getElementById('btn-copy').addEventListener('click', async () => {
-  const lines = ['【危機合約：尖塔行動 v0.17.2 模擬配裝】'];
+  const lines = ['【危機合約：尖塔行動 v0.17.3 模擬配裝】'];
   lines.push('評級：' + document.getElementById('sim-grade').textContent + ' ｜ ' + document.getElementById('sim-score').textContent + ' ｜ ' + document.getElementById('sim-risk').textContent + ' ｜ ' + document.getElementById('sim-col').textContent);
   if (state.supports.size) lines.push('支援合約：' + [...state.supports].map(id => SUPPORT_CONTRACTS.find(s => s.id === id)?.name).join('、'));
   if (state.selected.size) lines.push('危機詞條：' + [...state.selected].map(([fid, t]) => { const f = FAMILIES.find(x => x.id === fid); return f.isApex ? f.name : (f.name + ' ' + roman(t.r)); }).join('、'));

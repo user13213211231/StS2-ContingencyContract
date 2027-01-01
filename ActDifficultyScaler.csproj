@@ -7,7 +7,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>ActDifficultyScaler</AssemblyName>
     <RootNamespace>ActDifficultyScaler</RootNamespace>
-    <Version>0.17.2</Version>
+    <Version>0.17.3</Version>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
 
     <!-- 遊戲與工作坊 RitsuLib 路徑（如有變動可於此調整） -->

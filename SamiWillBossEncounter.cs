@@ -811,7 +811,8 @@ public sealed class SamiWillBossMonster : ModMonsterTemplate
 public sealed class SamiWillBossEncounter : ModEncounterTemplate
 {
     public override RoomType RoomType => RoomType.Boss;
-    public override bool ShouldGiveRewards => false;
+    // 必須維持 true，擊敗薩米的意志後才會開啟 Boss 結算按鈕並觸發 ActChangeSynchronizer -> EnterNextAct -> 勝利結算畫面
+    public override bool ShouldGiveRewards => true;
     protected override bool UseActCombatBackground => true;
     public override bool HasScene => false;
 
@@ -869,6 +870,18 @@ internal static class SamiEndingBossInterceptPatch
     private static readonly System.Reflection.FieldInfo? LastTransitioningActIndexField =
         AccessTools.Field(typeof(ActChangeSynchronizer), "_lastTransitioningActIndex");
 
+    internal static void ResetActTransitionIndex(RunManager rm)
+    {
+        try
+        {
+            LastTransitioningActIndexField?.SetValue(rm.ActChangeSynchronizer, -1);
+        }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[{Entry.ModId}] Could not reset ActChangeSynchronizer for Sami ending: {ex.Message}");
+        }
+    }
+
     private static bool Prefix(RunManager __instance, ref Task __result)
     {
         RunState? runState = __instance.DebugOnlyGetState();
@@ -903,14 +916,7 @@ internal static class SamiEndingBossInterceptPatch
             return true;
         }
 
-        try
-        {
-            LastTransitioningActIndexField?.SetValue(__instance.ActChangeSynchronizer, -1);
-        }
-        catch (Exception ex)
-        {
-            Entry.Logger.Warn($"[{Entry.ModId}] Could not reset ActChangeSynchronizer for Sami ending: {ex.Message}");
-        }
+        ResetActTransitionIndex(__instance);
 
         __result = Task.CompletedTask;
         Callable.From(() => SamiEndingBossOverlay.OpenPreBossScreen(runState)).CallDeferred();
@@ -1242,6 +1248,9 @@ public static class SamiEndingBossOverlay
             EncounterModel canonical = ModelDb.Encounter<SamiWillBossEncounter>();
             EncounterModel mutableBoss = (EncounterModel)canonical.ToMutable();
             await rm.EnterRoomDebug(RoomType.Boss, MapPointType.Boss, mutableBoss, showTransition: true);
+
+            // 重置切幕同步器索引，確保單人與多人（含非同步進房的隊友）擊敗 Boss 按繼續時必可觸發 EnterNextAct 通關結算
+            SamiEndingBossInterceptPatch.ResetActTransitionIndex(rm);
 
             DifficultyHudPanel.RefreshActive();
             SamiHudWidget.RefreshActive();
